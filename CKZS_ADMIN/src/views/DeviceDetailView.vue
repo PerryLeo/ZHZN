@@ -810,7 +810,9 @@ onMounted(async () => {
   .schedule-header .toolbar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .schedule-header .toolbar-actions .primary-btn { grid-column: 1 / -1; }
   .schedule-grid { grid-template-columns: 1fr; padding: 14px; }
-  .schedule-item { grid-template-columns: 44px 1fr 1fr; gap: 8px; padding: 12px; }
+  .schedule-item { grid-template-columns: 42px minmax(0, 1fr) minmax(0, 1fr); gap: 8px; padding: 12px; }
+  .schedule-item label { min-width: 0; }
+  .schedule-item input { width: 100%; min-width: 0; max-width: 100%; }
   .schedule-number { width: 42px; height: 42px; }
 }
 </style>
