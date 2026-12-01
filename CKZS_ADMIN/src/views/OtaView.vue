@@ -307,7 +307,7 @@ const inspectFirmwareFile = async (event) => {
   }
   try {
     const content = new TextDecoder('latin1').decode(await file.arrayBuffer());
-    const version = content.match(/Ver[:= ]*([A-Za-z0-9._-]+)/i)?.[1] || '';
+    const version = content.match(/\bVer[ \t]*[:=][ \t]*([A-Za-z0-9._-]+)/i)?.[1] || '';
     uploadCandidate.value = { file, name: file.name, size: file.size, version };
   } catch {
     showToast('读取固件文件失败', 'error');

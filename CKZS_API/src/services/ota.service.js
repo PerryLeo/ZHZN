@@ -119,6 +119,17 @@ const publicBatch = (batch) => ({
   updatedAt: batch.updatedAt,
 });
 
+const readFirmwareMetadata = (firmwareBuffer, firmwareFile) => {
+  // Require a standalone marker and separator to avoid matching strings such as Overshoot.
+  const versionMatch = firmwareBuffer.toString('latin1').match(/\bVer[ \t]*[:=][ \t]*([A-Za-z0-9._-]+)/i);
+  return {
+    firmwareFile,
+    firmwareVersion: versionMatch?.[1] || '',
+    firmwareSize: firmwareBuffer.length,
+    firmwareSha256: crypto.createHash('sha256').update(firmwareBuffer).digest('hex'),
+  };
+};
+
 const resolveFirmware = async (firmwareFile) => {
   const normalizedName = String(firmwareFile || '').trim();
   const lowerCaseName = normalizedName.toLowerCase();
@@ -131,12 +142,12 @@ const resolveFirmware = async (firmwareFile) => {
   const stat = await fs.stat(firmwarePath);
   if (!stat.isFile() || stat.size <= 0) throw new Error('固件文件不存在或为空');
   const firmware = await fs.readFile(firmwarePath);
-  const versionMatch = firmware.toString('latin1').match(/Ver[:= ]*([A-Za-z0-9._-]+)/i);
+  const { firmwareSize, firmwareSha256, firmwareVersion } = readFirmwareMetadata(firmware, normalizedName);
   return {
     firmwarePath,
-    firmwareSize: stat.size,
-    firmwareSha256: crypto.createHash('sha256').update(firmware).digest('hex'),
-    firmwareVersion: versionMatch?.[1] || '',
+    firmwareSize,
+    firmwareSha256,
+    firmwareVersion,
     normalizedName,
   };
 };
@@ -156,16 +167,6 @@ const listFirmwares = async () => {
     };
   }));
   return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-};
-
-const readFirmwareMetadata = (firmwareBuffer, firmwareFile) => {
-  const versionMatch = firmwareBuffer.toString('latin1').match(/Ver[:= ]*([A-Za-z0-9._-]+)/i);
-  return {
-    firmwareFile,
-    firmwareVersion: versionMatch?.[1] || '',
-    firmwareSize: firmwareBuffer.length,
-    firmwareSha256: crypto.createHash('sha256').update(firmwareBuffer).digest('hex'),
-  };
 };
 
 const persistTask = async (task, updates) => {
