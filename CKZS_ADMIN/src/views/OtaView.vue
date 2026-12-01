@@ -618,6 +618,15 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer); });
   .scope-cards { grid-template-columns: 1fr; }
   .firmware-meta, .preview-stats { grid-template-columns: 1fr; }
   .batch-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ota-toolbar { align-items: flex-start; flex-direction: column; }
+  .ota-toolbar { align-items: stretch; flex-direction: column; }
+  .ota-panel-body { padding: 14px; }
+}
+@media (max-width: 600px) {
+  .ota-tabs { width: 100%; }
+  .ota-tabs button { flex: 1; padding: 0 10px; }
+  .upload-control input { width: 100%; max-width: 100%; }
+  .ota-actions button { width: 100%; min-width: 0; }
+  .ota-toolbar .filter-group :deep(.search-select) { flex: 1 1 0; width: auto; }
+  .ota-toolbar > .primary-btn { width: 100%; }
 }
 </style>

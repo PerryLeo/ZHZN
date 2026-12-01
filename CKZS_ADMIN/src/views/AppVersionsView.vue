@@ -142,6 +142,8 @@ onMounted(() => load());
 </script>
 
 <style scoped>
+.app-versions > .panel { overflow: hidden; }
+.app-versions .table-wrap { border: 0; border-radius: 0; box-shadow: none; }
 .app-versions > .panel + .panel { margin-top: 24px; }
 .release-header-actions { display: flex; gap: 10px; }
 .download-dialog { display: flex; flex-direction: column; align-items: center; padding: 8px 0 4px; text-align: center; }
@@ -162,4 +164,15 @@ onMounted(() => load());
 .row-actions button + button { margin-left: 14px; }
 .release-hash { overflow-wrap: anywhere; font-family: monospace; font-size: 12px; }
 .release-error { padding: 16px 24px; color: #e5484d; }
+
+@media (max-width: 600px) {
+  .app-versions > .panel + .panel { margin-top: 14px; }
+  .release-form { padding: 14px; }
+  .release-form input[type="file"] { width: 100%; max-width: 100%; }
+  .release-header-actions { width: 100%; }
+  .release-header-actions button { flex: 1; }
+  .upload-progress { flex-direction: column; align-items: stretch; gap: 8px; }
+  .upload-progress progress { width: 100%; margin-right: 0; }
+  .release-actions .primary-btn { width: 100%; }
+}
 </style>

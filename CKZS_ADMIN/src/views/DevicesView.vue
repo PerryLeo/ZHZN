@@ -643,4 +643,19 @@ onMounted(() => Promise.all([
 .sort-caret i.down { border-top: 5px solid #c0c7d6; }
 .sort-caret i.up.active { border-bottom-color: var(--primary); }
 .sort-caret i.down.active { border-top-color: var(--primary); }
+
+@media (max-width: 900px) {
+  .owner-filter { max-width: none; }
+}
+
+@media (max-width: 600px) {
+  .device-toolbar .filter-group :deep(.search-select) {
+    flex: 1 1 calc(50% - 4px);
+    width: calc(50% - 4px);
+    max-width: none;
+  }
+  .device-toolbar .filter-group .secondary-btn {
+    flex: 1 1 auto;
+  }
+}
 </style>

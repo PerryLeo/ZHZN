@@ -184,3 +184,12 @@ const openDeviceDetail = (device) => {
 
 onMounted(load);
 </script>
+
+<style scoped>
+@media (max-width: 600px) {
+  .filter-group :deep(.search-select) {
+    flex: 1 1 0;
+    width: auto;
+  }
+}
+</style>

@@ -47,6 +47,9 @@
     <template v-else-if="name === 'close'">
       <path d="m7 7 10 10M17 7 7 17" />
     </template>
+    <template v-else-if="name === 'menu'">
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </template>
     <template v-else-if="name === 'chevron-left'">
       <path d="m15 18-6-6 6-6" />
     </template>

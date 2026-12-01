@@ -760,4 +760,47 @@ onMounted(async () => {
   .detail-tab-parameters .settings-layout { grid-template-columns: 1fr; }
   .detail-tab-parameters .parameter-grid { grid-template-rows: none; }
 }
+@media (max-width: 900px) {
+  .device-detail-page > * { min-width: 0; }
+  .detail-tab-parameters .detail-hero-main { flex-wrap: wrap; }
+  .parameter-control button, .detail-tab-parameters .parameter-control button { flex: none; white-space: nowrap; }
+}
+@media (max-width: 600px) {
+  .detail-hero, .detail-tab-parameters .detail-hero { padding: 14px; border-radius: 14px; }
+  .detail-tab-parameters .detail-hero-main { gap: 12px; margin-top: 10px; }
+  .detail-tab-parameters .detail-device-icon { width: 42px; height: 42px; flex: 0 0 42px; border-radius: 12px; }
+  .detail-title-row { flex-wrap: wrap; }
+  .detail-title-row h2, .detail-tab-parameters .detail-title-row h2 { max-width: 100%; font-size: 18px; }
+  .detail-hero-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .detail-hero-actions .primary-btn { grid-column: 1 / -1; }
+  .detail-tabs, .detail-tab-parameters .detail-tabs { gap: 4px; padding: 4px; }
+  .detail-tabs button, .detail-tab-parameters .detail-tabs button { flex: 1; min-width: 0; height: 36px; padding: 0 8px; font-size: 12px; }
+  .status-overview { grid-template-columns: 1fr; justify-items: center; padding: 14px; }
+  .status-summary { width: 100%; }
+  .run-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: auto; }
+  .run-metric-grid::after { display: none; }
+  .run-metric-grid .metric-item:nth-child(n) { border-right: 1px solid var(--line); }
+  .run-metric-grid .metric-item:nth-child(2n) { border-right: 0; }
+  .run-metric-grid .metric-item:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    border-right: 0;
+    text-align: center;
+  }
+  .metric-item { padding: 12px; }
+  .metric-item strong { font-size: 18px; }
+  .device-state-panel { flex-direction: column; }
+  .device-state-panel .panel-header { border-right: 0; border-bottom: 1px solid var(--line); }
+  .device-status-grid { grid-template-columns: 1fr; }
+  .device-status-grid .metric-item { border-right: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; }
+  .device-status-grid .metric-item:last-child { border-bottom: 0; }
+  .parameter-grid, .detail-tab-parameters .parameter-grid { grid-template-columns: 1fr; padding: 14px; }
+  .detail-tab-parameters .side-card-body { padding: 14px; }
+  .danger-zone, .detail-tab-parameters .danger-zone { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px; }
+  .schedule-header { flex-direction: column; align-items: stretch; }
+  .schedule-header .toolbar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .schedule-header .toolbar-actions .primary-btn { grid-column: 1 / -1; }
+  .schedule-grid { grid-template-columns: 1fr; padding: 14px; }
+  .schedule-item { grid-template-columns: 44px 1fr 1fr; gap: 8px; padding: 12px; }
+  .schedule-number { width: 42px; height: 42px; }
+}
 </style>

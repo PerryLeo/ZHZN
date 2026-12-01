@@ -1,9 +1,15 @@
 <template>
   <div class="app-view">
-    <aside class="sidebar">
-      <div class="sidebar-brand">智控云</div>
+    <div v-if="mobileMenuOpen" class="sidebar-backdrop" aria-hidden="true" @click="mobileMenuOpen = false"></div>
+    <aside class="sidebar" :class="{ 'mobile-open': mobileMenuOpen }">
+      <div class="sidebar-brand">
+        <span>智控云</span>
+        <button class="sidebar-close-btn" type="button" aria-label="关闭菜单" @click="mobileMenuOpen = false">
+          <AppIcon name="close" :size="18" />
+        </button>
+      </div>
       <nav class="main-nav">
-        <RouterLink v-for="item in menu" :key="item.name" class="nav-item" :to="{ name: item.name }">
+        <RouterLink v-for="item in menu" :key="item.name" class="nav-item" :to="{ name: item.name }" @click="mobileMenuOpen = false">
           <span class="nav-icon"><AppIcon :name="item.icon" :size="20" /></span>{{ item.label }}
         </RouterLink>
       </nav>
@@ -15,9 +21,20 @@
 
     <main class="workspace" :class="{ 'detail-workspace': route.name === 'device-detail' }">
       <header class="topbar">
-        <div>
-          <p class="eyebrow dark">{{ route.meta.eyebrow }}</p>
-          <h1>{{ route.meta.title }}</h1>
+        <div class="topbar-left">
+          <button
+            class="mobile-menu-btn"
+            type="button"
+            aria-label="打开导航菜单"
+            :aria-expanded="mobileMenuOpen"
+            @click="mobileMenuOpen = true"
+          >
+            <AppIcon name="menu" :size="20" />
+          </button>
+          <div>
+            <p class="eyebrow dark">{{ route.meta.eyebrow }}</p>
+            <h1>{{ route.meta.title }}</h1>
+          </div>
         </div>
         <div class="top-actions">
           <div class="admin-profile">
@@ -34,7 +51,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { clearSession, getUser } from '../services/auth.js';
 import { showToast } from '../utils/toast.js';
@@ -44,6 +61,7 @@ const route = useRoute();
 const router = useRouter();
 const user = getUser();
 const avatar = computed(() => user?.username?.slice(0, 1).toUpperCase() || 'A');
+const mobileMenuOpen = ref(false);
 const menu = [
   { name: 'devices', label: '设备管理', icon: 'device' },
   { name: 'users', label: '用户管理', icon: 'users' },
@@ -52,7 +70,21 @@ const menu = [
   { name: 'commands', label: '指令控制', icon: 'command' },
 ];
 
+watch(() => route.fullPath, () => {
+  mobileMenuOpen.value = false;
+});
+
+const handleKeydown = (event) => {
+  if (event.key === 'Escape' && mobileMenuOpen.value) {
+    mobileMenuOpen.value = false;
+  }
+};
+
+onMounted(() => window.addEventListener('keydown', handleKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown));
+
 const logout = async () => {
+  mobileMenuOpen.value = false;
   clearSession();
   await router.replace({ name: 'login' });
   showToast('已安全退出');
