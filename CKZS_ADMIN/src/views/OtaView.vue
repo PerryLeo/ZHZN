@@ -205,7 +205,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppModal from '../components/AppModal.vue';
 import AppPagination from '../components/AppPagination.vue';
 import AppSearchSelect from '../components/AppSearchSelect.vue';
@@ -228,6 +228,11 @@ const historyStatusOptions = [
   { value: 'skipped', label: '全部跳过' },
 ];
 const section = ref('create');
+watch(section, () => {
+  if (window.matchMedia('(max-width: 900px)').matches) {
+    document.querySelector('.page-content')?.scrollTo({ top: 0, left: 0 });
+  }
+});
 const scope = ref('all');
 const firmwares = ref([]);
 const firmwareFile = ref('');

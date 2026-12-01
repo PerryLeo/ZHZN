@@ -174,7 +174,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '../components/AppIcon.vue';
 import AppModal from '../components/AppModal.vue';
@@ -203,6 +203,11 @@ const unbindModalVisible = ref(false);
 const moveSpeedConfirmVisible = ref(false);
 const pendingMoveSpeed = ref(null);
 const activeTab = ref('status');
+watch(activeTab, () => {
+  if (window.matchMedia('(max-width: 900px)').matches) {
+    document.querySelector('.page-content')?.scrollTo({ top: 0, left: 0 });
+  }
+});
 const device = ref(null);
 const rawResponse = ref('');
 const customCommand = ref('');

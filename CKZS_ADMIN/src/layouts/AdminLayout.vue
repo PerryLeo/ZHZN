@@ -43,7 +43,7 @@
           </div>
         </div>
       </header>
-      <div class="page-content">
+      <div ref="pageContentRef" class="page-content">
         <RouterView :key="route.fullPath" />
       </div>
     </main>
@@ -51,7 +51,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { clearSession, getUser } from '../services/auth.js';
 import { showToast } from '../utils/toast.js';
@@ -62,6 +62,7 @@ const router = useRouter();
 const user = getUser();
 const avatar = computed(() => user?.username?.slice(0, 1).toUpperCase() || 'A');
 const mobileMenuOpen = ref(false);
+const pageContentRef = ref(null);
 const menu = [
   { name: 'devices', label: '设备管理', icon: 'device' },
   { name: 'users', label: '用户管理', icon: 'users' },
@@ -70,8 +71,12 @@ const menu = [
   { name: 'commands', label: '指令控制', icon: 'command' },
 ];
 
-watch(() => route.fullPath, () => {
+watch(() => route.fullPath, async () => {
   mobileMenuOpen.value = false;
+  if (pageContentRef.value) pageContentRef.value.scrollTop = 0;
+  window.scrollTo(0, 0);
+  await nextTick();
+  if (pageContentRef.value) pageContentRef.value.scrollTop = 0;
 });
 
 const handleKeydown = (event) => {
