@@ -44,7 +44,7 @@
             <div class="status-ring-core">
               <time>{{ deviceState.deviceTime }}</time>
               <span>当前状态</span>
-              <strong>{{ deviceState.deviceStatus }}</strong>
+              <strong :class="{ 'is-long': String(deviceState.deviceStatus || '').length > 4 }">{{ deviceState.deviceStatus }}</strong>
               <b>{{ deviceState.currentTrip }} <em>/ {{ deviceState.manualTripsVal }} 趟</em></b>
             </div>
           </div>
@@ -574,10 +574,11 @@ onMounted(async () => {
 .status-layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 12px; }
 .status-overview { min-height: 206px; display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 14px; align-items: center; padding: 16px; }
 .status-ring { width: 164px; height: 164px; display: grid; place-items: center; border-radius: 50%; transform: rotate(-90deg); }
-.status-ring-core { width: 134px; height: 134px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 50%; background: #fff; box-shadow: inset 0 0 0 1px #edf0f7; transform: rotate(90deg); }
+.status-ring-core { width: 134px; height: 134px; padding: 10px 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 50%; background: #fff; box-shadow: inset 0 0 0 1px #edf0f7; text-align: center; transform: rotate(90deg); }
 .status-ring-core time { margin-bottom: 10px; padding: 4px 10px; border-radius: 999px; color: var(--primary); background: #f1f4ff; font-size: 12px; font-style: normal; font-weight: 650; line-height: 1; }
 .status-ring-core span { color: var(--muted); font-size: 12px; }
-.status-ring-core strong { margin-top: 6px; font-size: 18px; }
+.status-ring-core strong { margin-top: 6px; max-width: 100%; font-size: 18px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
+.status-ring-core strong.is-long { margin-top: 4px; font-size: 13px; line-height: 1.3; }
 .status-ring-core b { margin-top: 11px; color: var(--primary); font-size: 17px; }
 .status-ring-core em { color: var(--muted); font-size: 12px; font-style: normal; font-weight: 500; }
 .status-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -653,6 +654,7 @@ onMounted(async () => {
   .status-ring { width: 148px; height: 148px; }
   .status-ring-core { width: 122px; height: 122px; }
   .status-ring-core strong { font-size: 16px; }
+  .status-ring-core strong.is-long { font-size: 12px; }
   .schedule-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 1200px) {
@@ -667,7 +669,10 @@ onMounted(async () => {
   .detail-hero-main { margin-top: 2px; }
   .status-overview { min-height: 172px; padding: 10px; grid-template-columns: 142px minmax(0, 1fr); }
   .status-ring { width: 140px; height: 140px; }
-  .status-ring-core { width: 116px; height: 116px; }
+  .status-ring-core { width: 116px; height: 116px; padding: 8px 10px; }
+  .status-ring-core time { margin-bottom: 6px; }
+  .status-ring-core b { margin-top: 6px; font-size: 15px; }
+  .status-ring-core strong.is-long { font-size: 12px; }
   .status-summary div { min-height: 60px; padding: 8px; }
   .raw-response-panel pre { height: 118px; }
   .panel-header.compact { min-height: 42px; padding: 8px 14px; }
