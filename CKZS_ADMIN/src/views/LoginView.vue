@@ -10,19 +10,20 @@
       <div class="orb orb-one"></div><div class="orb orb-two"></div>
     </section>
     <section class="login-panel">
-      <form class="login-card" @submit.prevent="login">
+      <form class="login-card" method="post" @submit.prevent="login">
         <div class="mobile-brand">智控云</div>
         <p class="eyebrow dark">ADMIN CONSOLE</p>
         <h2>欢迎回来</h2>
         <p class="login-hint">使用管理员账号登录设备管理平台</p>
         <label class="field-label" for="username">管理员账号</label>
-        <div class="input-wrap"><span class="input-icon"><AppIcon name="user" :size="18" /></span><input id="username" v-model.trim="form.username" autocomplete="username" placeholder="请输入账号" required></div>
+        <div class="input-wrap"><span class="input-icon"><AppIcon name="user" :size="18" /></span><input id="username" name="username" v-model.trim="form.username" autocomplete="username" placeholder="请输入账号" required></div>
         <label class="field-label" for="password">密码</label>
-        <div class="input-wrap"><span class="input-icon"><AppIcon name="lock" :size="18" /></span><input id="password" v-model="form.password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="请输入密码" required><button class="ghost-icon" type="button" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</button></div>
-        <label class="remember-login">
-          <input type="checkbox" v-model="rememberPassword" :disabled="!canRemember || restoring || loading || forgetting" @change="onRememberChange">
-          {{ canRemember ? '记住密码' : '当前浏览器环境无法记住密码' }}
+        <div class="input-wrap"><span class="input-icon"><AppIcon name="lock" :size="18" /></span><input id="password" name="password" v-model="form.password" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" placeholder="请输入密码" required><button class="ghost-icon" type="button" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</button></div>
+        <label v-if="canRemember" class="remember-login">
+          <input type="checkbox" v-model="rememberPassword" :disabled="restoring || loading || forgetting" @change="onRememberChange">
+          记住密码
         </label>
+        <p v-else class="login-hint">如需记住密码，可在浏览器的密码管理器中保存此账号。</p>
         <p class="form-error" role="alert">{{ errorMessage }}</p>
         <button class="primary-btn login-btn" type="submit" :disabled="loading || restoring || forgetting">{{ loading ? '正在验证...' : '登录管理平台' }}</button>
         <p class="security-tip">登录即表示您已获授权访问本系统</p>
@@ -78,9 +79,10 @@ async function onRememberChange() {
   }
 }
 
-const login = async () => {
+const login = async (event) => {
   if (loading.value || restoring.value || forgetting.value) return;
-  const credentials = { ...form };
+  const fields = new FormData(event.currentTarget);
+  const credentials = { username: fields.get('username').trim(), password: fields.get('password') };
   loading.value = true;
   errorMessage.value = '';
   try {
