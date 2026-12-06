@@ -578,10 +578,10 @@ const parseRunState = (rawData) => {
 
 const formatAbnormalStatus = (rawData) => {
   const batteryAlarmMap = {
-    0: '正常', 1: '满', 2: '过流', 3: '拔出', 4: '过压', 5: '欠流', 6: '电池电压过低'
+    0: '正常', 1: '电池已充满', 2: '电流过高', 3: '电池已拔出', 4: '电压过高', 5: '电流过低', 6: '电池电压过低', 7: '充电失控', 8: '充电失控'
   };
   const fanAlarmMap = {
-    0: '正常', 1: '风扇1低于阈值', 2: '风扇2低于阈值', 3: '两个风扇均低于阈值', 5: '风扇异常'
+    0: '正常', 1: '风扇1低于阈值', 2: '风扇2低于阈值', 3: '双风扇低于阈值', 5: '风扇异常', 6: '充电器异常'
   };
   const batteryAlarm = findMetricValue(rawData, ['BatAlarm']);
   const fanAlarm = findMetricValue(rawData, ['FanAlarm']);

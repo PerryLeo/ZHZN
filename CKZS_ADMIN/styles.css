@@ -47,6 +47,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .input-wrap input:focus, .input-wrap select:focus { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
 .input-icon { position: absolute; z-index: 1; left: 17px; top: 50%; width: 18px; height: 18px; display: grid; place-items: center; color: #8490a5; transform: translateY(-50%); pointer-events: none; }
 .ghost-icon { position: absolute; right: 10px; top: 10px; height: 32px; border: 0; color: var(--muted); background: transparent; font-size: 12px; }
+.remember-login { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 14px; cursor: pointer; }
+.remember-login input { margin: 0; }
 .form-error { min-height: 20px; margin: 13px 0 0; color: var(--danger); font-size: 13px; }
 .primary-btn, .secondary-btn, .danger-btn { height: 42px; padding: 0 20px; border-radius: 10px; border: 0; font-weight: 700; transition: .2s; }
 .primary-btn { color: #fff; background: var(--primary); box-shadow: 0 8px 18px rgba(49,87,229,.18); }

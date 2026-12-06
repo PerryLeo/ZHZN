@@ -65,8 +65,8 @@ export const parseDeviceStatusReport = (payload) => {
   const tripMatch = text.match(/(?:^|[|\r\n])\s*Trip\s*:\s*([^|\r\n]+)/i);
   const batteryAlarm = getStatusMetric(text, ['BatAlarm']);
   const fanAlarm = getStatusMetric(text, ['FanAlarm']);
-  const batteryAlarmMap = { 1: '满', 2: '过流', 3: '拔出', 4: '过压', 5: '欠流', 6: '电池电压过低' };
-  const fanAlarmMap = { 1: '风扇1低于阈值', 2: '风扇2低于阈值', 3: '两个风扇均低于阈值', 5: '风扇异常' };
+  const batteryAlarmMap = { 1: '电池已充满', 2: '电流过高', 3: '电池已拔出', 4: '电压过高', 5: '电流过低', 6: '电池电压过低', 7: '充电失控', 8: '充电失控' };
+  const fanAlarmMap = { 1: '风扇1低于阈值', 2: '风扇2低于阈值', 3: '双风扇低于阈值', 5: '风扇异常', 6: '充电器异常' };
   const alarms = [];
   if (batteryAlarm !== null && batteryAlarm !== 0) alarms.push(batteryAlarmMap[batteryAlarm] || `电池告警(${batteryAlarm})`);
   if (fanAlarm !== null && fanAlarm !== 0) alarms.push(fanAlarmMap[fanAlarm] || `风扇告警(${fanAlarm})`);
