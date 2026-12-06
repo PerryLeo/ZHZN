@@ -23,7 +23,6 @@
           <input type="checkbox" v-model="rememberPassword" :disabled="restoring || loading || forgetting" @change="onRememberChange">
           记住密码
         </label>
-        <p v-else class="login-hint">如需记住密码，可在浏览器的密码管理器中保存此账号。</p>
         <p class="form-error" role="alert">{{ errorMessage }}</p>
         <button class="primary-btn login-btn" type="submit" :disabled="loading || restoring || forgetting">{{ loading ? '正在验证...' : '登录管理平台' }}</button>
         <p class="security-tip">登录即表示您已获授权访问本系统</p>
