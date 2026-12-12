@@ -233,11 +233,12 @@ const syncTime = async () => {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
 
     isSyncing.value = true;
     uni.showLoading({ title: '同步中...', mask: true });
     try {
-        await sendNetworkCommand(`$T=${hh}${mm}`);
+        await sendNetworkCommand(`$T=${hh}${mm}${ss}`);
         uni.showToast({ title: '已同步设备时间', icon: 'success' });
     } catch (error) {
         uni.showToast({

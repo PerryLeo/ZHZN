@@ -256,7 +256,8 @@ const syncTime = () => {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');
-    const cmdTime = hh + mm;
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    const cmdTime = hh + mm + ss;
 
     try {
         const app = getApp();
