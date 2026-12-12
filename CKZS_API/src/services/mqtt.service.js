@@ -2,6 +2,11 @@ import mqtt from 'mqtt';
 import mqttConfig, { MQTT_TOPIC, parseDeviceCode } from '../config/mqtt.js';
 import { Device } from '../models/index.js';
 
+const deviceClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Shanghai', hourCycle: 'h23',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+
 const handlers = new Map();
 
 // 待处理指令表：commandId → { resolve, reject, timer }
@@ -127,7 +132,18 @@ class MqttService {
   async _handleDataUp(deviceCode, payload, topic) {
     try { await Device.update({ updatedAt: new Date(), online: 1 }, { where: { deviceCode } }); } catch (_) {}
 
-    // 优先检查是否有透传指令在等这台设备的回复
+    // 设备主动校时，不能占用正在等待的透传回执。
+    if (typeof payload === 'string' && payload.trim() === 'TIME?') {
+      const time = deviceClock.format(new Date()).replace(/:/g, '');
+      try {
+        await this.publishRaw(deviceCode, `$T=${time}\n`);
+      } catch (err) {
+        console.error('❌ [校时回复失败] '+deviceCode+':', err.message);
+      }
+      return;
+    }
+
+    // 检查是否有透传指令在等这台设备的回复
     if (pendingRawCommands.has(deviceCode)) {
       const queue = pendingRawCommands.get(deviceCode);
       const pending = queue[0];
