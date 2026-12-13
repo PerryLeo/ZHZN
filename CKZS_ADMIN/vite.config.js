@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { devApiOrigin } from './src/services/devApi.js';
 import vue from '@vitejs/plugin-vue';
 
 export default defineConfig({
@@ -7,7 +8,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://139.224.9.72',
+      '/api': devApiOrigin,
     },
   },
 });

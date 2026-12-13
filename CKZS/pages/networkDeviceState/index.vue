@@ -148,7 +148,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
-import { onLoad, onShow } from '@dcloudio/uni-app';
+import { onLoad, onShow, onHide } from '@dcloudio/uni-app';
 import http from '@/common/request.js';
 import { parseDeviceAlarms } from '@/common/deviceAlarm.js';
 import { formatDefogTime } from '@/common/defogTime.js';
@@ -192,7 +192,8 @@ const state = reactive({
 
 const pageTitle = ref('设备状态详情');
 const isRefreshing = ref(false);
-let hasLoadedFromDeviceList = false;
+let pageVisible = false;
+let clockTimer = null;
 
 const handleDeviceNameUpdated = (payload) => {
     if (payload?.deviceCode === state.deviceCode) {
@@ -213,17 +214,23 @@ onLoad((options) => {
 });
 
 onShow(() => {
-    if (state.deviceCode && !hasLoadedFromDeviceList) {
-        hasLoadedFromDeviceList = true;
-        refreshDeviceState({ syncClock: true, showLoading: true });
-    }
+    pageVisible = true;
+    handleRefresh();
 });
+
+const stopClockSync = () => {
+    pageVisible = false;
+    clearTimeout(clockTimer);
+};
+
+onHide(stopClockSync);
 
 onMounted(() => {
     uni.$on('UPDATE_NETWORK_DEVICE_NAME', handleDeviceNameUpdated);
 });
 
 onUnmounted(() => {
+    stopClockSync();
     uni.$off('UPDATE_NETWORK_DEVICE_NAME', handleDeviceNameUpdated);
 });
 
@@ -363,24 +370,58 @@ const getTimeCommand = () => {
     return `$T=${hh}${mm}${ss}`;
 };
 
-const refreshDeviceState = async ({ syncClock = false, showLoading = false } = {}) => {
-    if (!state.deviceCode || isRefreshing.value) return;
+// 透传查询独占回执，查询结束后用免等待接口单独校时。
+const syncClock = async () => {
+    if (!pageVisible || isRefreshing.value || state.controlLoading || state.translateLoading) return;
+    try {
+        await http.post('/api/devices/batchCommand', {
+            deviceCodes: [state.deviceCode],
+            type: 'send',
+            params: { data: getTimeCommand() + '\n' }
+        });
+    } catch (error) {
+        console.warn('设备校时失败', error);
+    }
+};
 
+const queryDeviceData = async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const result = await sendNetworkCommand('$#', 3000);
+            const text = extractResponseText(result);
+            if (/<[^>]+>|\$[0-46-9ad-gjk]=-?\d/.test(text)) return text;
+        } catch (error) {
+            if (!/超时|timeout/i.test(String(error))) throw error;
+        }
+        if (!pageVisible) return;
+    }
+    return null;
+};
+
+const refreshDeviceState = async ({ syncTime = false } = {}) => {
+    if (!state.deviceCode || isRefreshing.value || !pageVisible) return;
+
+    clearTimeout(clockTimer);
     isRefreshing.value = true;
-    if (showLoading) uni.showLoading({ title: '正在刷新...', mask: true });
+    if (syncTime) uni.showLoading({ title: '正在刷新...', mask: true });
 
     try {
-        if (syncClock) await sendNetworkCommand(getTimeCommand());
-        const result = await sendNetworkCommand('$#');
+        const result = syncTime ? await queryDeviceData() : await sendNetworkCommand('$#');
+        if (!pageVisible) return;
+        if (syncTime) clockTimer = setTimeout(syncClock, 300);
+        if (result === null) {
+            uni.showToast({ title: '获取设备数据超时', icon: 'none' });
+            return;
+        }
         parseDeviceResponse(result);
     } catch (error) {
-        uni.showToast({
+        if (pageVisible) uni.showToast({
             title: typeof error === 'string' ? error : '设备数据获取失败',
             icon: 'none'
         });
     } finally {
         isRefreshing.value = false;
-        if (showLoading) uni.hideLoading();
+        if (syncTime) uni.hideLoading();
     }
 };
 
@@ -446,7 +487,7 @@ const handleAction = (type) => {
     }
 };
 
-const handleRefresh = () => refreshDeviceState({ syncClock: false, showLoading: true });
+const handleRefresh = () => refreshDeviceState({ syncTime: true });
 </script>
 
 <style lang="scss" scoped>

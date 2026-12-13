@@ -88,23 +88,33 @@
         </div>
       </section>
 
-      <section v-if="preview" class="panel ota-panel">
-        <div class="panel-header"><div><h2>升级范围预览</h2><p>{{ preview.firmware.firmwareFile }} · {{ preview.firmware.firmwareVersion || '版本未识别' }}</p></div><span class="tag success">校验后并发队列下发</span></div>
-        <div class="ota-panel-body">
-          <div class="preview-stats">
-            <div><span>目标设备</span><strong>{{ preview.targetCount }}</strong></div>
-            <div><span>当前在线，可升级</span><strong class="good-count">{{ preview.eligibleCount }}</strong></div>
-            <div><span>当前离线，将跳过</span><strong class="skip-count">{{ preview.skippedCount }}</strong></div>
-          </div>
-          <div class="target-list-wrap preview-targets">
-            <div v-for="device in preview.devices" :key="device.deviceCode" class="target-row">
-              <span class="target-copy"><strong>{{ device.remarkName || device.deviceCode }}</strong><small>{{ device.deviceCode }} · {{ device.ownerName || '无所属用户' }}</small></span>
-              <span class="tag" :class="device.eligible ? 'success' : 'warning'">{{ device.eligible ? '待升级' : device.reason }}</span>
-            </div>
-          </div>
-          <div class="ota-actions"><button class="primary-btn" type="button" :disabled="creatingBatch || preview.eligibleCount === 0" @click="confirmVisible = true">{{ creatingBatch ? '正在创建...' : `确认更新 ${preview.eligibleCount} 台设备` }}</button></div>
+      <AppModal
+        v-if="preview"
+        :model-value="!confirmVisible"
+        title="升级范围预览"
+        wide
+        :confirm-text="preview.eligibleCount ? `确认更新 ${preview.eligibleCount} 台设备` : '关闭'"
+        :show-cancel="preview.eligibleCount > 0"
+        :loading="creatingBatch"
+        @update:model-value="clearPreview"
+        @confirm="preview.eligibleCount ? (confirmVisible = true) : clearPreview()"
+      >
+        <div class="preview-firmware">
+          <span>{{ preview.firmware.firmwareFile }} · {{ preview.firmware.firmwareVersion || '版本未识别' }}</span>
+          <span class="tag success">校验后并发队列下发</span>
         </div>
-      </section>
+        <div class="preview-stats">
+          <div><span>目标设备</span><strong>{{ preview.targetCount }}</strong></div>
+          <div><span>当前在线，可升级</span><strong class="good-count">{{ preview.eligibleCount }}</strong></div>
+          <div><span>当前离线，将跳过</span><strong class="skip-count">{{ preview.skippedCount }}</strong></div>
+        </div>
+        <div class="target-list-wrap preview-targets">
+          <div v-for="device in preview.devices" :key="device.deviceCode" class="target-row">
+            <span class="target-copy"><strong>{{ device.remarkName || device.deviceCode }}</strong><small>{{ device.deviceCode }} · {{ device.ownerName || '无所属用户' }}</small></span>
+            <span class="tag" :class="device.eligible ? 'success' : 'warning'">{{ device.eligible ? '待升级' : device.reason }}</span>
+          </div>
+        </div>
+      </AppModal>
     </template>
 
     <template v-else>
@@ -229,6 +239,7 @@ const historyStatusOptions = [
 ];
 const section = ref('create');
 watch(section, () => {
+  clearPreview();
   if (window.matchMedia('(max-width: 900px)').matches) {
     document.querySelector('.page-content')?.scrollTo({ top: 0, left: 0 });
   }
@@ -293,7 +304,12 @@ const filteredDevices = computed(() => {
   return devices.value.filter(item => `${item.deviceCode} ${item.remarkName || ''} ${item.deviceName || ''} ${item.owner?.username || ''}`.toLowerCase().includes(keyword));
 });
 
-const clearPreview = () => { preview.value = null; };
+let previewRequestId = 0;
+const clearPreview = () => {
+  previewRequestId += 1;
+  preview.value = null;
+  confirmVisible.value = false;
+};
 
 const inspectFirmwareFile = async (event) => {
   const file = event.target.files?.[0];
@@ -432,7 +448,11 @@ const previewTargets = async () => {
   if (!firmwareFile.value) return showToast('请选择固件文件', 'error');
   if (!canPreview.value) return showToast('请先选择升级设备范围', 'error');
   previewing.value = true;
-  try { preview.value = await api.post('/api/ota/preview', getScopePayload()); }
+  const requestId = ++previewRequestId;
+  try {
+    const result = await api.post('/api/ota/preview', getScopePayload());
+    if (requestId === previewRequestId) preview.value = result;
+  }
   catch (error) { showToast(error.message, 'error'); }
   finally { previewing.value = false; }
 };
@@ -592,6 +612,7 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer); });
 .ota-inline-notice { margin-top: 16px; padding: 12px 14px; border: 1px solid #e9edf5; border-radius: 9px; color: #68748b; background: #f8f9fc; font-size: 12px; line-height: 1.6; }
 .ota-actions { display: flex; justify-content: flex-end; margin-top: 18px; }
 .ota-actions button { min-width: 170px; }
+.preview-firmware { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .preview-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .preview-stats strong, .batch-summary strong { color: var(--ink); font-size: 23px; }
 .preview-stats .good-count, .batch-summary .good-count { color: #128565; }

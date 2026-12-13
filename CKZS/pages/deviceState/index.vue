@@ -18,14 +18,14 @@
                         <view class="device-control-actions">
                             <view
                                 class="device-control-button"
-                                :class="{ disabled: state.controlLoading || state.translateLoading || state.controlState === 'unknown' || state.controlState === 'returning' }"
+                                :class="{ disabled: !connected || state.controlLoading || state.translateLoading || state.controlState === 'unknown' || state.controlState === 'returning' }"
                                 @click="handleDeviceControl"
                             >
                                 <text>{{ getDeviceControlLabel() }}</text>
                             </view>
                             <view
                                 class="device-control-button device-translate-button"
-                                :class="{ disabled: state.controlLoading || state.translateLoading }"
+                                :class="{ disabled: !connected || state.controlLoading || state.translateLoading }"
                                 @click="handleDeviceTranslate"
                             >
                                 <text>{{ state.translateLoading ? '下发中' : '平移' }}</text>
@@ -50,10 +50,6 @@
                 </view>
                 <view class="status-divider"></view>
                 <view class="status-health">
-                    <view class="health-item status-normal">
-                        <text class="health-icon">✓</text>
-                        <text>已连接</text>
-                    </view>
                     <view class="health-item" :class="state.hasAlarm ? 'status-abnormal' : (state.abnormalStatus === '无异常' ? 'status-normal' : 'status-muted')">
                         <text class="health-icon">{{ state.hasAlarm ? '!' : (state.abnormalStatus === '--' ? '−' : '✓') }}</text>
                         <text>{{ state.abnormalStatus }}</text>
@@ -198,9 +194,13 @@ const state = reactive({
 
 const pageTitle = ref('设备状态详情');
 const isRefreshing = ref(false);
+const connected = ref(false);
+let controlTimer = null;
+let awaitingControlStatus = false;
 let readInterval = null;
-let isWaitingTimeSync = false;
-let timeSyncTimeout = null;
+let initialTimer = null;
+let clockTimer = null;
+let queryTimer = null;
 let bindingDeviceCode = '';
 
 onLoad((options) => {
@@ -224,12 +224,9 @@ onMounted(() => {
 });
 
 onShow(() => {
-    if (state.mac) {
-        setTimeout(() => {
-            syncTime();
-            startListening();
-        }, 300);
-    }
+    if (!state.mac) return;
+    startListening();
+    initialTimer = setTimeout(() => requestDeviceData(), 300);
 });
 
 onHide(() => stopListening());
@@ -237,10 +234,6 @@ onHide(() => stopListening());
 onUnmounted(() => {
     uni.$off('UPDATE_DEVICE_NAME');
     stopListening();
-    if (timeSyncTimeout) {
-        clearTimeout(timeSyncTimeout);
-        timeSyncTimeout = null;
-    }
     try {
         const app = getApp();
         const socket = app.globalData?.sppSocket;
@@ -269,14 +262,6 @@ const syncTime = () => {
             const cmd = new JavaString(`$T=${cmdTime}\n`);
             outputStream.write(cmd.getBytes("US-ASCII"));
             outputStream.flush();
-            
-            isWaitingTimeSync = true;
-            if (timeSyncTimeout) {
-                clearTimeout(timeSyncTimeout);
-            }
-            timeSyncTimeout = setTimeout(() => {
-                isWaitingTimeSync = false;
-            }, 5000);
         }
     } catch (e) {
         console.error('Sync time failed:', e);
@@ -295,15 +280,18 @@ const sendInitCommand = () => {
             const cmd = new JavaString("$#");
             outputStream.write(cmd.getBytes("US-ASCII"));
             outputStream.flush();
-        } else {
-            isRefreshing.value = false;
-            uni.hideLoading();
-            uni.showToast({ title: '蓝牙未连接', icon: 'none', duration: 2000 });
+            // 告警可能先于状态行到达，按查询批次清空。
+            Object.assign(state, parseDeviceAlarms(''));
+            return true;
         }
-    } catch (e) {
-        isRefreshing.value = false;
-        uni.hideLoading();
+        stopListening();
+        uni.showToast({ title: '蓝牙未连接', icon: 'none', duration: 2000 });
+    } catch (error) {
+        stopListening();
+        console.error('设备数据查询失败', error);
+        uni.showToast({ title: '设备数据查询失败', icon: 'none' });
     }
+    return false;
 };
 
 const bindDevice = async () => {
@@ -350,7 +338,55 @@ const bindDevice = async () => {
     }
 };
 
+const finishQuery = () => {
+    clearTimeout(queryTimer);
+    queryTimer = null;
+    if (isRefreshing.value) {
+        isRefreshing.value = false;
+        uni.hideLoading();
+    }
+};
+
+const requestDeviceData = (manual = false) => {
+    clearTimeout(initialTimer);
+    clearTimeout(clockTimer);
+    finishQuery();
+    if (!readInterval) startListening();
+    if (!connected.value) {
+        uni.showToast({ title: '蓝牙未连接', icon: 'none' });
+        return;
+    }
+    if (!sendInitCommand()) return;
+    if (manual) {
+        isRefreshing.value = true;
+        uni.showLoading({ title: '正在刷新...', mask: true });
+    }
+
+    // 同一蓝牙串口错开发送，查询无需等待校时回执。
+    clockTimer = setTimeout(syncTime, 300);
+    queryTimer = setTimeout(() => {
+        if (!sendInitCommand()) return finishQuery();
+        queryTimer = setTimeout(() => {
+            finishQuery();
+            uni.showToast({ title: '获取设备数据超时', icon: 'none' });
+        }, 3000);
+    }, 3000);
+};
+
+const finishControl = () => {
+    clearTimeout(controlTimer);
+    controlTimer = null;
+    awaitingControlStatus = false;
+    state.controlLoading = false;
+    state.translateLoading = false;
+};
+
 const stopListening = () => {
+    connected.value = false;
+    finishControl();
+    clearTimeout(initialTimer);
+    clearTimeout(clockTimer);
+    finishQuery();
     if (readInterval) {
         clearInterval(readInterval);
         readInterval = null;
@@ -360,24 +396,22 @@ const stopListening = () => {
 const startListening = () => {
     if (getApp().globalData?.bluetoothOtaBusy) return;
     const socket = getApp().globalData?.sppSocket;
-    if (!socket || !socket.isConnected()) return;
-
     let dataBuffer = '';
     try {
+        if (!socket || !socket.isConnected()) return stopListening();
         const inputStream = socket.getInputStream();
         plus.android.importClass(inputStream);
 
+        connected.value = true;
         readInterval = setInterval(() => {
             try {
-                if (!socket || !socket.isConnected()) {
-                    clearInterval(readInterval);
-                    return;
-                }
+                if (!socket.isConnected()) return stopListening();
                 const available = inputStream.available();
                 if (available > 0) {
                     for (let i = 0; i < available; i++) {
                         let b = inputStream.read();
-                        if (b !== -1) dataBuffer += String.fromCharCode(b);
+                        if (b === -1) return stopListening();
+                        dataBuffer += String.fromCharCode(b);
                     }
                     if (dataBuffer.includes('\n')) {
                         const lines = dataBuffer.split('\n');
@@ -389,10 +423,14 @@ const startListening = () => {
                     }
                 }
             } catch (err) {
-                clearInterval(readInterval);
+                console.error('蓝牙读取失败', err);
+                stopListening();
             }
         }, 200);
-    } catch (e) { }
+    } catch (error) {
+        console.error('蓝牙监听失败', error);
+        stopListening();
+    }
 };
 
 const formatDeviceStatus = (status) => {
@@ -425,108 +463,85 @@ const parseControlState = (status) => {
 };
 
 const parseLine = (line) => {
-    if (isRefreshing.value) {
-        isRefreshing.value = false;
-        uni.hideLoading();
-    }
-
-    if (line.toLowerCase().includes('ok') && isWaitingTimeSync) {
-        sendInitCommand();
-        isWaitingTimeSync = false;
-        if (timeSyncTimeout) {
-            clearTimeout(timeSyncTimeout);
-            timeSyncTimeout = null;
-        }
-        return;
-    }
-
-    if (line.startsWith('<') && line.endsWith('>')) {
-        Object.assign(state, parseDeviceAlarms(''));
-        const content = line.slice(1, -1);
-        const parts = content.split('|');
+    const statusMatch = line.match(/<([^>]+)>/);
+    if (statusMatch) {
+        finishQuery();
+        if (awaitingControlStatus) finishControl();
+        const parts = statusMatch[1].split('|');
         state.deviceStatus = formatDeviceStatus(parts[0]);
         const control = parseControlState(parts[0]);
         state.controlState = control.state;
         state.controlStateLabel = control.label;
-        parts.forEach(part => {
+        parts.forEach((part) => {
             if (part.includes('Fan:')) state.fanStatus = part.split(':')[1];
             if (part.includes('Pump:')) state.pumpStatus = part.split(':')[1];
-            if (part.includes('Times:')) state.currentTrip = parseInt(part.split(':')[1]);
+            if (part.includes('Times:')) state.currentTrip = parseInt(part.split(':')[1]) || 0;
         });
-        return;
     }
 
-    if (line.startsWith('Time:')) {
-        const timePart = line.replace('Time:', '').trim();
-        if (timePart) {
-            state.deviceTime = timePart;
-        }
-        return;
-    }
-
-    if (line.startsWith('Ver:')) {
-        state.version = line.replace('Ver:', '').trim();
-        return;
-    }
-
-    Object.assign(state, parseDeviceAlarms(line, state));
-    const batteryMatch = line.match(/(?:^|[|\r\n])BatLevel:\s*(-?\d+(?:\.\d+)?)\s*%?/i);
+    const text = line.replace(/[<>]/g, '|');
+    Object.assign(state, parseDeviceAlarms(text, state));
+    const batteryMatch = text.match(/(?:^|[|\r\n])BatLevel:\s*(-?\d+(?:\.\d+)?)\s*%?/i);
     if (batteryMatch) state.batteryLevel = Number(batteryMatch[1]);
-    const chargerVoltageMatch = line.match(/(?:^|[|\r\n])V_Chg:\s*(-?\d+(?:\.\d+)?)\s*V?/i);
+    const chargerVoltageMatch = text.match(/(?:^|[|\r\n])V_Chg:\s*(-?\d+(?:\.\d+)?)\s*V?/i);
     if (chargerVoltageMatch) state.chargerVoltage = Number(chargerVoltageMatch[1]);
-    const batteryVoltageMatch = line.match(/(?:^|[|\r\n])Bat:\s*(-?\d+(?:\.\d+)?)\s*V?/i);
+    const batteryVoltageMatch = text.match(/(?:^|[|\r\n])Bat:\s*(-?\d+(?:\.\d+)?)\s*V?/i);
     if (batteryVoltageMatch) state.batteryVoltage = Number(batteryVoltageMatch[1]);
-    const currentMatch = line.match(/(?:^|[|\r\n])I_Chg:\s*(-?\d+(?:\.\d+)?)\s*A?/i);
+    const currentMatch = text.match(/(?:^|[|\r\n])I_Chg:\s*(-?\d+(?:\.\d+)?)\s*A?/i);
     if (currentMatch) state.chargingCurrent = Number(currentMatch[1]);
 
-    const imeiMatch = line.match(/^DTU_IMEI:\s*(.*)$/i);
+    const timeMatch = text.match(/(?:^|[|\r\n])Time:\s*([^|\r\n]+)/i);
+    if (timeMatch) state.deviceTime = timeMatch[1].trim();
+
+    const versionMatch = text.match(/(?:^|[|\r\n])Ver:\s*([^|\r\n]+)/i);
+    if (versionMatch) state.version = versionMatch[1].trim();
+
+    const imeiMatch = text.match(/(?:^|\|)DTU_IMEI:\s*([^|]*)/i);
     if (imeiMatch) {
         const imei = imeiMatch[1].trim();
         if (!/^\d+$/.test(imei)) {
             state.deviceCode = '';
-            return;
+        } else {
+            state.deviceCode = imei;
+            bindDevice();
         }
-        state.deviceCode = imei;
-        bindDevice();
-        return;
     }
 
-    const match = line.match(/^\$([0-46-9ad-gjk])=(-?\d+(?:\.\d+)?)/);
-    if (match) {
-        const key = match[1];
-        const val = Number(match[2]);
+    const modeMap = { 0: '自动', 1: '手动', 2: '撒药' };
+    const valuePattern = /\$([0-46-9ad-gjk])=(-?\d+(?:\.\d+)?)/g;
+    let valueMatch = null;
+    while ((valueMatch = valuePattern.exec(text)) !== null) {
+        finishQuery();
+        const key = valueMatch[1];
+        const value = Number(valueMatch[2]);
         switch (key) {
-            case '1': state.nearWaitTime = val; break;
-            case '2': state.farWaitTime = val; break;
-            case '3': state.manualTripsVal = val; break;
-            case '4':
-                const modeMap = { 0: '自动', 1: '手动', 2: '撒药' };
-                state.runMode = modeMap[val] || '未知';
-                break;
-            case '6': state.feedTime = val; break;
-            case '7': state.softLimit = val; break;
-            case '8': state.feedSpeed = val; break;
-            case '9': state.motorTorque = val; break;
-            case 'a': state.moveSpeed = val; break;
-            case 'd': state.chargingTargetVoltage = val; break;
-            case 'e': state.chargingCurrentLimit = val; break;
-            case 'f': state.startMinimumVoltage = val; break;
-            case 'g': state.autoShutdownTime = val; break;
-            case 'j': state.defogTime = val; break;
-            case 'k': state.translationWaitTime = val; break;
+            case '1': state.nearWaitTime = value; break;
+            case '2': state.farWaitTime = value; break;
+            case '3': state.manualTripsVal = value; break;
+            case '4': state.runMode = modeMap[value] || '未知'; break;
+            case '6': state.feedTime = value; break;
+            case '7': state.softLimit = value; break;
+            case '8': state.feedSpeed = value; break;
+            case '9': state.motorTorque = value; break;
+            case 'a': state.moveSpeed = value; break;
+            case 'd': state.chargingTargetVoltage = value; break;
+            case 'e': state.chargingCurrentLimit = value; break;
+            case 'f': state.startMinimumVoltage = value; break;
+            case 'g': state.autoShutdownTime = value; break;
+            case 'j': state.defogTime = value; break;
+            case 'k': state.translationWaitTime = value; break;
         }
     }
 
-    const timeMatch = line.match(/^\$([H-S])=(\d{6})/);
-    if (timeMatch) {
-        const letter = timeMatch[1];
-        const raw = timeMatch[2];
-        const trips = parseInt(raw.slice(0, 2));
-        const hour = raw.slice(2, 4);
-        const minute = raw.slice(4, 6);
-        const timeStr = `${hour}:${minute}`;
-        const index = letter.charCodeAt(0) - 'H'.charCodeAt(0);
-        state.timeSlots[index] = { time: timeStr, trips: trips };
+    const slotPattern = /\$([H-S])=(\d{6})/g;
+    let slotMatch = null;
+    while ((slotMatch = slotPattern.exec(text)) !== null) {
+        const raw = slotMatch[2];
+        const index = slotMatch[1].charCodeAt(0) - 'H'.charCodeAt(0);
+        state.timeSlots[index] = {
+            time: `${raw.slice(2, 4)}:${raw.slice(4, 6)}`,
+            trips: parseInt(raw.slice(0, 2)) || 0
+        };
     }
 };
 
@@ -544,6 +559,7 @@ const sendBluetoothCommand = (command) => {
         outputStream.flush();
         return true;
     } catch (error) {
+        stopListening();
         console.error('[蓝牙指令] 发送失败', error);
         uni.showToast({ title: '蓝牙指令发送失败', icon: 'none', duration: 2000 });
         return false;
@@ -557,8 +573,20 @@ const getDeviceControlLabel = () => {
     return state.controlState === 'paused' ? '继续' : '开始';
 };
 
-const handleDeviceControl = async () => {
-    if (state.controlLoading || state.translateLoading) return;
+const confirmControlState = () => {
+    // 写入成功仅代表指令已发出，状态以设备回复为准。
+    controlTimer = setTimeout(() => {
+        if (!sendInitCommand()) return finishControl();
+        awaitingControlStatus = true;
+        controlTimer = setTimeout(() => {
+            finishControl();
+            uni.showToast({ title: '设备状态确认超时', icon: 'none' });
+        }, 3000);
+    }, 500);
+};
+
+const handleDeviceControl = () => {
+    if (!connected.value || state.controlLoading || state.translateLoading) return;
     if (state.controlState === 'unknown' || state.controlState === 'returning') {
         uni.showToast({ title: state.controlState === 'returning' ? '设备归位中，请稍后操作' : '设备状态未确认，暂不可操作', icon: 'none', duration: 2000 });
         return;
@@ -568,25 +596,16 @@ const handleDeviceControl = async () => {
     if (!sendBluetoothCommand(command)) return;
 
     state.controlLoading = true;
-    state.controlState = action === 'start' ? 'running' : 'paused';
-    state.controlStateLabel = action === 'start' ? '运行中' : '暂停';
     uni.showToast({ title: action === 'start' ? '已下发开始指令' : '已下发暂停指令', icon: 'success', duration: 2000 });
-    await new Promise(resolve => setTimeout(resolve, 500));
-    sendInitCommand();
-    state.controlLoading = false;
+    confirmControlState();
 };
 
-const handleDeviceTranslate = async () => {
-    if (state.controlLoading || state.translateLoading) return;
+const handleDeviceTranslate = () => {
+    if (!connected.value || state.controlLoading || state.translateLoading) return;
+    if (!sendBluetoothCommand('$r')) return;
     state.translateLoading = true;
-    try {
-        if (!sendBluetoothCommand('$r')) return;
-        uni.showToast({ title: '已下发平移指令', icon: 'success', duration: 2000 });
-        await new Promise(resolve => setTimeout(resolve, 500));
-        sendInitCommand();
-    } finally {
-        state.translateLoading = false;
-    }
+    uni.showToast({ title: '已下发平移指令', icon: 'success', duration: 2000 });
+    confirmControlState();
 };
 
 const handleAction = (type) => {
@@ -603,17 +622,7 @@ const handleAction = (type) => {
     }
 };
 
-const handleRefresh = () => {
-    isRefreshing.value = true;
-    uni.showLoading({ title: '正在刷新...', mask: true });
-    syncTime();
-    setTimeout(() => {
-        if (isRefreshing.value) {
-            isRefreshing.value = false;
-            uni.hideLoading();
-        }
-    }, 3000);
-};
+const handleRefresh = () => requestDeviceData(true);
 </script>
 
 <style lang="scss" scoped>
@@ -887,10 +896,6 @@ const handleRefresh = () => {
     font-weight: 600;
     line-height: 1.4;
     overflow-wrap: anywhere;
-
-    & + .health-item {
-        border-left: 1rpx solid #EEF0F4;
-    }
 
     .health-icon {
         width: 32rpx;

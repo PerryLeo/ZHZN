@@ -83,7 +83,8 @@ const handleLogin = async () => {
     uni.showToast({ title: '登录成功', icon: 'success' });
     setTimeout(() => uni.reLaunch({ url: '/pages/home/index' }), 500);
   } catch (err) {
-    uni.showToast({ title: typeof err === 'string' ? err : '登录失败', icon: 'none' });
+    const message = typeof err === 'string' ? err.replace(/^HTTP \d{3}:\s*/, '') : '';
+    uni.showToast({ title: message || '登录失败', icon: 'none' });
   } finally {
     loading.value = false;
   }

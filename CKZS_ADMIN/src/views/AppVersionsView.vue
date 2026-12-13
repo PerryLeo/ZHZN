@@ -13,7 +13,7 @@
     </section>
 
     <section class="panel">
-      <div class="panel-header"><div><h2>版本记录</h2><p>同一时间仅一个版本对外发布；撤回后停止提示和新的下载</p></div><div class="release-header-actions"><button class="secondary-btn" type="button" :disabled="!latestPublished" @click="qrVisible = true">扫码下载</button><button class="secondary-btn" type="button" :disabled="loading || uploading || acting" @click="load(page)">刷新</button></div></div>
+      <div class="panel-header"><div><h2>版本记录</h2><p>同一时间仅一个版本对外发布；撤回后停止更新提示和公开下载</p></div><div class="release-header-actions"><button class="secondary-btn" type="button" :disabled="!latestPublished || linking" @click="openQr(latestPublished)">扫码下载</button><button class="secondary-btn" type="button" :disabled="loading || uploading || acting" @click="load(page)">刷新</button></div></div>
       <div v-if="loadError" class="release-error">{{ loadError }}</div>
       <div class="table-wrap"><div class="table-scroll"><table class="data-table">
         <thead><tr><th>版本</th><th>安装包</th><th>更新方式</th><th>状态</th><th>发布时间</th><th>操作</th></tr></thead>
@@ -28,6 +28,8 @@
             <td>{{ formatTime(release.publishedAt) }}</td>
             <td><div class="row-actions">
               <button class="text-btn" type="button" @click="showDetails(release)">详情</button>
+              <button class="text-btn" type="button" :disabled="linking" @click="downloadVersion(release)">下载</button>
+              <button class="text-btn" type="button" :disabled="linking" @click="downloadVersion(release, true)">扫码下载</button>
               <button v-if="['draft', 'withdrawn'].includes(release.status)" class="text-btn" type="button" :disabled="acting || uploading" @click="openEdit(release)">编辑</button>
               <button v-if="['draft', 'withdrawn'].includes(release.status)" class="text-btn" type="button" :disabled="acting || uploading" @click="confirmAction(release, 'publish')">发布</button>
               <button v-if="release.status === 'published'" class="text-btn danger" type="button" :disabled="acting || uploading" @click="confirmAction(release, 'withdraw')">撤回</button>
@@ -51,17 +53,22 @@
       <label class="force-choice"><input v-model="editForce" type="checkbox">强制更新</label>
     </AppModal>
     <AppModal v-model="actionVisible" :title="pendingAction === 'publish' ? '发布 App 版本' : '撤回 App 版本'" :confirm-text="pendingAction === 'publish' ? '确认发布' : '确认撤回'" :danger="pendingAction === 'withdraw'" :loading="acting" @confirm="runAction">
-      <p>{{ pendingAction === 'publish' ? '发布后，打开 App 的用户将收到更新提示。' : '撤回后将停止更新提示及新的下载，已经安装的版本不会回退。' }}</p>
+      <p>{{ pendingAction === 'publish' ? '发布后，打开 App 的用户将收到更新提示。' : '撤回后将停止更新提示及公开下载，已经安装的版本不会回退。' }}</p>
       <p><strong>{{ actionRelease?.versionName }}</strong> · {{ actionRelease?.forceUpdate ? '强制更新' : '普通更新' }}</p>
     </AppModal>
     <AppModal v-model="detailVisible" title="版本详情" confirm-text="关闭" :show-cancel="false" @confirm="detailVisible = false">
       <template v-if="detail"><p><strong>{{ detail.versionName }}</strong> · versionCode {{ detail.versionCode }}</p><p>{{ detail.packageName }}</p><p>上传人：{{ detail.operatorName || '--' }} · {{ formatTime(detail.createdAt) }}</p><label>APK SHA-256</label><p class="release-hash">{{ detail.sha256 }}</p><label>签名证书 SHA-256</label><p class="release-hash">{{ detail.certificateSha256 }}</p></template>
     </AppModal>
-    <AppModal v-model="qrVisible" title="扫码下载最新版 App" confirm-text="关闭" :show-cancel="false" @confirm="qrVisible = false">
-      <div v-if="latestPublished" class="download-dialog">
-        <img class="download-qr" :src="qrImageUrl" alt="最新版 App 下载二维码">
-        <strong>{{ latestPublished.versionName }} <span>（{{ latestPublished.versionCode }}）</span></strong>
-        <p>使用手机扫描二维码，下载最新版 APK</p>
+    <AppModal v-model="qrVisible" :title="qrExpiresAt ? '扫码下载指定版本 App' : '扫码下载最新版 App'" confirm-text="关闭" :show-cancel="false" @confirm="qrVisible = false">
+      <div v-if="qrRelease" class="download-dialog">
+        <img v-if="!qrError" :key="qrImageUrl" class="download-qr" :src="qrImageUrl" referrerpolicy="no-referrer" alt="App 下载二维码" @error="qrError = true">
+        <p v-else>二维码加载失败，请重新打开或使用列表中的下载按钮</p>
+        <strong>{{ qrRelease.versionName }} <span>（{{ qrRelease.versionCode }}）</span></strong>
+        <template v-if="qrExpiresAt">
+          <p>持码人可下载此版本，有效至 {{ formatTime(qrExpiresAt) }}</p>
+          <p>低版本 APK 无法直接覆盖安装高版本</p>
+        </template>
+        <p v-else>使用手机扫描二维码，下载最新版 APK</p>
       </div>
     </AppModal>
   </div>
@@ -69,6 +76,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue';
+import { devApiOrigin } from '../services/devApi.js';
 import { api } from '../services/api.js';
 import { showToast } from '../utils/toast.js';
 import { formatTime } from '../utils/format.js';
@@ -80,8 +88,31 @@ const releases = ref([]), loading = ref(false), loadError = ref(''), page = ref(
 const pageSize = ref(10);
 const latestPublished = ref(null);
 const qrVisible = ref(false);
-const latestDownloadUrl = computed(() => `${window.location.origin}/api/app/latest/download`);
-const qrImageUrl = computed(() => `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=10&data=${encodeURIComponent(latestDownloadUrl.value)}`);
+const linking = ref(false), qrRelease = ref(null), qrExpiresAt = ref(null), qrError = ref(false);
+const qrPath = ref('');
+// 手机无法访问电脑的 localhost，开发时使用 Vite 代理对应的 API 地址。
+const qrOrigin = import.meta.env.DEV ? devApiOrigin : window.location.origin;
+const qrImageUrl = computed(() => `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=10&data=${encodeURIComponent(qrOrigin + qrPath.value)}`);
+const openQr = (release, path = '/api/app/latest/download', expiresAt = null) => {
+  qrRelease.value = release;
+  qrPath.value = path;
+  qrExpiresAt.value = expiresAt;
+  qrError.value = false;
+  qrVisible.value = true;
+};
+const downloadVersion = async (release, scan = false) => {
+  if (linking.value) return;
+  linking.value = true;
+  try {
+    const { downloadUrl, expiresAt } = await api.post(`/api/app/releases/${release.id}/download-link`);
+    if (scan) return openQr(release, downloadUrl, expiresAt);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = `ckzs-${release.versionCode}.apk`;
+    link.click();
+  } catch (error) { showToast(error.message, 'error'); }
+  finally { linking.value = false; }
+};
 const editVisible = ref(false), editing = ref(null), editForce = ref(false);
 const actionVisible = ref(false), pendingAction = ref(''), actionRelease = ref(null), detailVisible = ref(false), detail = ref(null);
 const formatBytes = size => `${(Number(size) / 1024 / 1024).toFixed(2)} MB`;
@@ -160,8 +191,7 @@ onMounted(() => load());
 .upload-progress { display: flex; align-items: center; margin-top: 18px; font-size: 13px; color: #667085; }
 .upload-progress progress { width: 240px; height: 12px; margin-right: 16px; accent-color: #ef8b2c; }
 .release-subline { display: block; margin-top: 6px; font-size: 12px; color: #98a2b3; }
-.row-actions { display: flex; white-space: nowrap; }
-.row-actions button + button { margin-left: 14px; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; min-width: 154px; white-space: nowrap; }
 .release-hash { overflow-wrap: anywhere; font-family: monospace; font-size: 12px; }
 .release-error { padding: 16px 24px; color: #e5484d; }
 

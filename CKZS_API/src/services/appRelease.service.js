@@ -26,7 +26,36 @@ export const publicRelease = row => ({
   downloadUrl: `/api/app/releases/${row.id}/download`,
 });
 
+// 当前 API 单进程运行。随机链接只授权一个版本，重启后自动失效。
+const links = new Map();
+const linkLifetime = 30 * 60 * 1000;
 const appReleaseService = {
+  async createDownloadLink(id) {
+    const release = await AppRelease.findByPk(id);
+    if (!release) fail('版本不存在', 404);
+    await this.downloadRelease(release);
+    const now = Date.now();
+    for (const [key, link] of links) {
+      if (link.expiresAt <= now) links.delete(key);
+    }
+    if (links.size >= 10000) fail('临时下载链接过多，请稍后重试', 429);
+    const key = crypto.randomBytes(24).toString('base64url');
+    const expiresAt = now + linkLifetime;
+    links.set(key, { id, status: release.status, updatedAt: +release.updatedAt, expiresAt });
+    return { downloadUrl: `/api/app/shared/${key}`, expiresAt };
+  },
+
+  async downloadShared(key) {
+    const link = links.get(key);
+    if (!link || link.expiresAt <= Date.now()) fail('下载链接已失效，请重新获取', 410);
+    const release = await AppRelease.findByPk(link.id);
+    if (!release || release.status !== link.status || +release.updatedAt !== link.updatedAt) {
+      links.delete(key);
+      fail('版本已变更，请重新获取下载链接', 410);
+    }
+    return this.downloadRelease(release);
+  },
+
   async list(query = {}) {
     const page = Math.max(1, Math.min(Number.parseInt(query.page, 10) || 1, 100000));
     const pageSize = Math.min(100, Math.max(1, Number.parseInt(query.pageSize, 10) || 20));

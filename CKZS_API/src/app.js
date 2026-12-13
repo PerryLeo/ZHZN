@@ -10,7 +10,7 @@ const adminWebPath = fileURLToPath(new URL('../../CKZS_ADMIN/dist', import.meta.
 
 // -------------------- 全局中间件 --------------------
 app.use(cors());                                     // 跨域
-app.use(morgan('dev'));                              // 请求日志
+app.use(morgan('dev', { skip: req => /^\/api\/app\/shared\//i.test(req.path) }));                              // 请求日志
 app.use(express.json());                             // 解析 JSON body
 app.use(express.urlencoded({ extended: true }));     // 解析 URL-encoded body
 

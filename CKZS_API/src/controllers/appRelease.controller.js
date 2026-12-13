@@ -9,6 +9,16 @@ const action = handler => async (req, res, next) => {
   }
 };
 
+const sendApk = (resolve, cacheControl = 'no-cache') => action(async (req, res, next) => {
+  res.set('Cache-Control', cacheControl);
+  const { release, filePath } = await resolve(req);
+  res.set('X-APK-SHA256', release.sha256);
+  res.type('application/vnd.android.package-archive');
+  res.download(filePath, `ckzs-${release.versionCode}.apk`, error => {
+    if (error && !res.headersSent && !res.destroyed) next(error);
+  });
+});
+
 export const AppReleaseController = {
   list: action(async (req, res) => success(res, await service.list(req.query))),
   upload: action(async (req, res) => success(res, await service.upload(req, req.admin), 'APK 已校验并保存为待发布版本', 201)),
@@ -16,23 +26,12 @@ export const AppReleaseController = {
   publish: action(async (req, res) => success(res, await service.publish(req.params.id), '版本已发布')),
   withdraw: action(async (req, res) => success(res, await service.withdraw(req.params.id), '已撤回发布')),
   check: action(async (req, res) => { res.set('Cache-Control', 'no-store'); return success(res, await service.check(req.query)); }),
-  downloadLatest: action(async (req, res, next) => {
-    const { release, filePath } = await service.downloadLatest();
-    res.set('Cache-Control', 'no-cache');
-    res.set('X-APK-SHA256', release.sha256);
-    res.type('application/vnd.android.package-archive');
-    res.download(filePath, `ckzs-${release.versionCode}.apk`, error => {
-      if (error && !res.headersSent && !res.destroyed) next(error);
-    });
-  }),
   detail: action(async (req, res) => { res.set('Cache-Control', 'no-store'); return success(res, publicRelease(await service.getPublic(req.params.id))); }),
-  download: action(async (req, res, next) => {
-    const { release, filePath } = await service.download(req.params.id);
-    res.set('Cache-Control', 'no-cache');
-    res.set('X-APK-SHA256', release.sha256);
-    res.type('application/vnd.android.package-archive');
-    res.download(filePath, `ckzs-${release.versionCode}.apk`, error => {
-      if (error && !res.headersSent && !res.destroyed) next(error);
-    });
+  createDownloadLink: action(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    return success(res, await service.createDownloadLink(req.params.id));
   }),
+  downloadShared: sendApk(req => service.downloadShared(req.params.key), 'private, no-store'),
+  downloadLatest: sendApk(() => service.downloadLatest()),
+  download: sendApk(req => service.download(req.params.id)),
 };
