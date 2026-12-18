@@ -41,9 +41,9 @@
 
     <view class="main-scroll" :key="activeTab">
       <view class="scroll-inner">
-        <!-- ====== 已绑定设备 ====== -->
-        <view v-if="activeTab === 'bound'" class="section device-section">
-          <view class="device-controls">
+        <!-- 两个设备页共用分组操作栏，各自保存分组和选中状态 -->
+        <view class="section device-section">
+          <view class="device-controls" :class="{ 'bluetooth-controls': isBluetoothTab }">
             <view class="section-actions">
               <view class="group-select" :class="{ open: groupDropdownVisible }" @click.stop="toggleGroupDropdown">
                 <text class="group-select-text">{{ selectedGroupName }}</text>
@@ -55,7 +55,7 @@
                     @click="selectDeviceGroup('all')"
                   >
                     <text class="group-option-name">全部设备</text>
-                    <text class="group-option-count">{{ allBoundTotal }}</text>
+                    <text class="group-option-count">{{ groupDeviceTotal }}</text>
                   </view>
                   <view
                     class="group-option"
@@ -72,11 +72,11 @@
                   </view>
                 </view>
               </view>
-              <view class="device-checking-hint" v-if="isBoundStatusChecking">
+              <view class="device-checking-hint" v-if="!isBluetoothTab && isBoundStatusChecking">
                 <view class="device-checking-spinner"></view>
                 <text>检测中</text>
               </view>
-              <text class="group-total" v-else-if="!boundLoading">{{ boundTotal }} 台</text>
+              <text class="group-total" v-else-if="!isBluetoothTab && !boundLoading">{{ boundTotal }} 台</text>
               <view class="group-actions">
                 <view v-if="selectedGroup" class="section-add-btn group-edit-btn" @click.stop="openGroupModal(selectedGroup)">编辑分组</view>
                 <view class="section-add-btn" @click.stop="openGroupModal()">
@@ -86,8 +86,8 @@
               </view>
             </view>
             <view class="group-dropdown-mask" v-if="groupDropdownVisible" @click="groupDropdownVisible = false"></view>
-            <text class="loading-text" v-if="boundLoading">加载中...</text>
-            <view class="batch-row" v-if="!boundLoading && filteredBoundDevices.length > 0">
+            <text class="loading-text" v-if="!isBluetoothTab && boundLoading">加载中...</text>
+            <view class="batch-row" v-if="!isBluetoothTab && !boundLoading && filteredBoundDevices.length > 0">
               <view class="batch-btn" :class="{ disabled: batchCommandLoading }" @click="turnAllOn">
                 <text class="batch-btn-text">{{ batchCommandLoading ? '执行中...' : '全部开始' }}</text>
               </view>
@@ -99,6 +99,8 @@
               </view>
             </view>
           </view>
+        </view>
+        <view v-if="!isBluetoothTab">
           <view class="bound-grid" v-if="!boundLoading && filteredBoundDevices.length > 0">
             <view
               class="bound-card"
@@ -183,7 +185,7 @@
         </view>
 
         <!-- ====== 附近蓝牙设备 ====== -->
-        <view v-else class="section">
+        <view v-else>
           <view class="section-header">
             <view v-if="scanning" class="device-checking-hint">
               <view class="device-checking-spinner"></view>
@@ -191,7 +193,7 @@
             </view>
             <text v-else-if="bluetoothLoading" class="section-count">正在获取绑定设备</text>
             <text v-else class="section-count">可连接 {{ connectableCount }} 台</text>
-            <text class="section-count" v-if="devices.length > 0">共 {{ devices.length }} 台</text>
+            <text class="section-count" v-if="!bluetoothLoading">共 {{ filteredBluetoothDevices.length }} 台</text>
           </view>
 
           <uni-swipe-action>
@@ -238,8 +240,8 @@
           </uni-swipe-action>
         </view>
 
-        <view class="empty-tip" v-if="activeTab === 'bluetooth' && !bluetoothLoading && devices.length === 0">
-          <text>暂无设备，点击下方按钮添加</text>
+        <view class="empty-tip" v-if="activeTab === 'bluetooth' && !bluetoothLoading && filteredBluetoothDevices.length === 0">
+          <text>{{ selectedGroup ? '该分组暂无设备，点击编辑分组添加' : '暂无设备，点击下方按钮添加' }}</text>
         </view>
       </view>
     </view>
@@ -326,12 +328,12 @@
               :key="device.id"
               @click="toggleGroupDevice(device.id)"
             >
-              <view class="group-device-icon" :class="{ online: device.online === 1 }">
-                <text class="iconfont icon-online"></text>
+              <view class="group-device-icon" :class="{ online: isBluetoothTab ? device.canConnect : device.online === 1 }">
+                <text class="iconfont" :class="isBluetoothTab ? 'icon-lanya' : 'icon-online'"></text>
               </view>
               <view class="group-device-info">
                 <text class="group-device-name">{{ device.remarkName || device.deviceName || device.deviceCode }}</text>
-                <text class="group-device-code">{{ device.deviceCode }}</text>
+                <text class="group-device-code">{{ isBluetoothTab ? (device.mac || '待补录 MAC') : device.deviceCode }}</text>
               </view>
               <view class="group-device-check" :class="{ checked: isGroupDeviceSelected(device.id) }">
                 <view class="group-device-checkmark"></view>
@@ -393,9 +395,17 @@ const allBoundTotal = ref(0);
 const boundTotalPages = ref(0);
 const createEmptyDeviceSummary = () => ({ total: null, online: null, offline: null });
 const deviceSummary = ref(createEmptyDeviceSummary());
-const deviceGroups = ref([]);
-const groupLoading = ref(false);
-const selectedGroupId = ref('all');
+const isBluetoothTab = computed(() => activeTab.value === 'bluetooth');
+const createGroupState = url => ({ url, list: [], selectedId: 'all', loading: false, request: 0 });
+const groups = ref({
+  bound: createGroupState('/api/device-groups'),
+  bluetooth: createGroupState('/api/bluetooth-device-groups')
+});
+const currentGroups = computed(() => groups.value[activeTab.value]);
+const deviceGroups = computed(() => currentGroups.value.list);
+const groupLoading = computed(() => currentGroups.value.loading);
+const selectedGroupId = computed(() => currentGroups.value.selectedId);
+const groupDeviceTotal = computed(() => isBluetoothTab.value ? devices.value.length : allBoundTotal.value);
 const groupDropdownVisible = ref(false);
 const groupModalVisible = ref(false);
 const groupName = ref('');
@@ -421,31 +431,32 @@ const toggleGroupDropdown = () => {
   groupDropdownVisible.value = !groupDropdownVisible.value;
 };
 
-const selectDeviceGroup = async (groupId) => {
-  selectedGroupId.value = groupId;
-  groupDropdownVisible.value = false;
+const selectDeviceGroup = async (groupId, tab = activeTab.value) => {
+  groups.value[tab].selectedId = groupId;
+  if (activeTab.value === tab) groupDropdownVisible.value = false;
+  if (tab === 'bluetooth') return;
   boundPage.value = 1;
   await fetchBoundDevices();
 };
 
-let groupRequest = 0;
-const fetchDeviceGroups = async (throwOnError = false) => {
-  const request = ++groupRequest;
-  groupLoading.value = true;
+const fetchDeviceGroups = async (throwOnError = false, tab = 'bound') => {
+  const state = groups.value[tab];
+  const request = ++state.request;
+  state.loading = true;
   try {
-    const list = await http.get('/api/device-groups');
-    if (request !== groupRequest) return;
-    deviceGroups.value = Array.isArray(list) ? list : [];
-    if (
-      selectedGroupId.value !== 'all' &&
-      !deviceGroups.value.some(group => group.id === selectedGroupId.value)
-    ) {
-      await selectDeviceGroup('all');
+    const list = await http.get(state.url);
+    if (request !== state.request) return;
+    state.list = Array.isArray(list) ? list : [];
+    if (state.selectedId !== 'all' && !state.list.some(group => group.id === state.selectedId)) {
+      await selectDeviceGroup('all', tab);
     }
   } catch (error) {
     if (throwOnError) throw error;
+    if (tab === 'bluetooth' && isBluetoothTab.value) {
+      uni.showToast({ title: '蓝牙分组获取失败，请刷新重试', icon: 'none' });
+    }
   } finally {
-    if (request === groupRequest) groupLoading.value = false;
+    if (request === state.request) state.loading = false;
   }
 };
 
@@ -472,6 +483,13 @@ const fetchGroupCandidateDevices = async () => {
   groupCandidateError.value = false;
   groupCandidateLoading.value = true;
   try {
+    if (isBluetoothTab.value) {
+      // 蓝牙页已加载全部设备，固定原始顺序，避免扫描时跨页跳动。
+      const start = (groupCandidatePage.value - 1) * DEVICE_PAGE_SIZE;
+      groupCandidateDevices.value = devices.value.slice(start, start + DEVICE_PAGE_SIZE);
+      groupCandidateTotalPages.value = Math.ceil(devices.value.length / DEVICE_PAGE_SIZE);
+      return;
+    }
     const result = await http.get('/api/users/devices', {
       page: groupCandidatePage.value,
       pageSize: DEVICE_PAGE_SIZE
@@ -494,11 +512,11 @@ const changeGroupCandidatePage = async (page) => {
 
 const openGroupModal = async (group = null) => {
   groupDropdownVisible.value = false;
-  if (boundLoading.value) {
+  if (groupLoading.value || (isBluetoothTab.value ? bluetoothLoading.value : boundLoading.value)) {
     uni.showToast({ title: '设备加载中，请稍后', icon: 'none' });
     return;
   }
-  if (!group && allBoundTotal.value === 0) {
+  if (!group && groupDeviceTotal.value === 0) {
     uni.showToast({ title: '暂无可分组设备', icon: 'none' });
     return;
   }
@@ -534,23 +552,25 @@ const toggleGroupDevice = (deviceId) => {
 
 const submitGroupChange = async (action, message) => {
   if (groupSubmitting.value) return;
+  const tab = activeTab.value;
+  const state = groups.value[tab];
   groupSubmitting.value = true;
   uni.showLoading({ title: '处理中...', mask: true });
   try {
     const group = await action();
     // 使用接口返回的完整成员列表，避免旧请求覆盖本次修改。
-    groupRequest++;
-    groupLoading.value = false;
+    state.request++;
+    state.loading = false;
     if (!group) {
-      deviceGroups.value = deviceGroups.value.filter(item => item.id !== editingGroup.value.id);
+      state.list = state.list.filter(item => item.id !== editingGroup.value.id);
     } else if (editingGroup.value) {
-      deviceGroups.value = deviceGroups.value.map(item => item.id === group.id ? group : item);
+      state.list = state.list.map(item => item.id === group.id ? group : item);
     } else {
-      deviceGroups.value.unshift(group);
+      state.list.unshift(group);
     }
     groupSubmitting.value = false;
     closeGroupModal();
-    await selectDeviceGroup(group?.id || 'all');
+    await selectDeviceGroup(group?.id || 'all', tab);
     uni.hideLoading();
     uni.showToast({ title: message, icon: 'success' });
   } catch (error) {
@@ -571,8 +591,8 @@ const saveDeviceGroup = () => {
   }
   const data = { name, deviceIds: [...selectedGroupDeviceIds.value] };
   return id
-    ? submitGroupChange(() => http.put(`/api/device-groups/${id}`, data), '分组已更新')
-    : submitGroupChange(() => http.post('/api/device-groups', data), '分组创建成功');
+    ? submitGroupChange(() => http.put(`${currentGroups.value.url}/${id}`, data), '分组已更新')
+    : submitGroupChange(() => http.post(currentGroups.value.url, data), '分组创建成功');
 };
 
 const confirmDeleteGroup = () => {
@@ -586,7 +606,7 @@ const confirmDeleteGroup = () => {
     success: res => {
       if (!res.confirm || editingGroup.value?.id !== group.id) return;
       submitGroupChange(async () => {
-        await http.delete(`/api/device-groups/${group.id}`);
+        await http.delete(`${currentGroups.value.url}/${group.id}`);
         return null;
       }, '分组已删除');
     }
@@ -819,12 +839,13 @@ const fetchBoundDevices = async ({ throwOnError = false, refreshSummaryAfterStat
       page: boundPage.value,
       pageSize: DEVICE_PAGE_SIZE
     };
-    if (selectedGroupId.value !== 'all') params.groupId = selectedGroupId.value;
+    const groupId = groups.value.bound.selectedId;
+    if (groupId !== 'all') params.groupId = groupId;
 
     const result = await http.get('/api/users/devices', params);
     if (request !== boundRequest) return;
     boundTotal.value = Number(result?.total) || 0;
-    if (selectedGroupId.value === 'all') allBoundTotal.value = boundTotal.value;
+    if (groupId === 'all') allBoundTotal.value = boundTotal.value;
     boundTotalPages.value = Number(result?.totalPages) || 0;
     boundDevices.value = (Array.isArray(result?.list) ? result.list : []).map(device => ({
       ...device,
@@ -921,7 +942,7 @@ const normalizeMac = (mac) => String(mac || '').replace(/[^0-9A-F]/gi, '').toUpp
 const toBluetoothDevice = device => {
   const name = device.deviceName || device.deviceCode;
   return {
-    name, initialName: name, deviceCode: device.deviceCode,
+    id: device.id, name, initialName: name, deviceCode: device.deviceCode,
     remarkName: device.remarkName || name,
     mac: device.mac,
     canConnect: false,
@@ -931,8 +952,14 @@ const toBluetoothDevice = device => {
   };
 };
 
-const sortedBluetoothDevices = computed(() => sortBluetoothDevices(devices.value));
-const connectableCount = computed(() => devices.value.filter(d => d.canConnect).length);
+const filteredBluetoothDevices = computed(() => {
+  const { selectedId, list } = groups.value.bluetooth;
+  if (selectedId === 'all') return devices.value;
+  const ids = new Set(list.find(group => group.id === selectedId)?.deviceIds || []);
+  return devices.value.filter(device => ids.has(device.id));
+});
+const sortedBluetoothDevices = computed(() => sortBluetoothDevices(filteredBluetoothDevices.value));
+const connectableCount = computed(() => filteredBluetoothDevices.value.filter(d => d.canConnect).length);
 
 const startSilentScan = () => {
   if (isRequestingBluetoothPermission) return;
@@ -1049,6 +1076,7 @@ const bluetoothLoading = ref(false);
 let bluetoothRequest = 0;
 const refreshBluetooth = async () => {
   const request = ++bluetoothRequest;
+  fetchDeviceGroups(false, 'bluetooth');
   bluetoothLoading.value = true;
   stopSilentScan();
   devices.value = [];
@@ -1065,7 +1093,7 @@ const refreshBluetooth = async () => {
 };
 
 const switchTab = tab => {
-  if (activeTab.value === tab) return;
+  if (activeTab.value === tab || groupModalVisible.value) return;
   groupDropdownVisible.value = false;
   activeTab.value = tab;
   if (tab === 'bluetooth') refreshBluetooth();
@@ -1196,7 +1224,7 @@ const handleManualRefresh = async () => {
 
 const fetchAllSelectedBoundDeviceCodes = async () => {
   const baseParams = { page: 1, pageSize: 100 };
-  if (selectedGroupId.value !== 'all') baseParams.groupId = selectedGroupId.value;
+  if (groups.value.bound.selectedId !== 'all') baseParams.groupId = groups.value.bound.selectedId;
 
   const firstPage = await http.get('/api/users/devices', baseParams);
   const devices = Array.isArray(firstPage?.list) ? [...firstPage.list] : [];
@@ -1291,7 +1319,8 @@ const unbindSelectedDevice = async () => {
   const results = await Promise.allSettled([
     fetchBoundDevices({ throwOnError: true }),
     fetchDeviceSummary(true),
-    fetchDeviceGroups(true)
+    fetchDeviceGroups(true),
+    ...(isBluetoothTab.value ? [fetchDeviceGroups(true, 'bluetooth')] : [])
   ]);
   unbindingDevice.value = false;
   closeDeviceActions();
@@ -1534,6 +1563,11 @@ const toBoundDevice = (item) => {
   border-radius: 28rpx;
   background: #FFFFFF;
   box-shadow: 0 6rpx 20rpx rgba(45, 49, 57, 0.04);
+}
+
+.bluetooth-controls {
+  padding-bottom: 16rpx;
+  margin-bottom: 16rpx;
 }
 
 .section-actions {

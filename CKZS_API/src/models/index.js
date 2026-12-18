@@ -2,40 +2,42 @@ import sequelize from '../config/database.js';
 import { DataTypes } from 'sequelize';
 import { initUserModel, User } from './user.model.js';
 import { initDeviceModel, Device } from './device.model.js';
-import {
-  initDeviceGroupModels,
-  DeviceGroup,
-  DeviceGroupMember,
-} from './deviceGroup.model.js';
+import { initDeviceGroupModels } from './deviceGroup.model.js';
 import { initOtaModels, OtaBatch, OtaTask } from './ota.model.js';
 import { initAppReleaseModel, AppRelease } from './appRelease.model.js';
 
 // 初始化所有模型
 initUserModel(sequelize);
 initDeviceModel(sequelize);
-initDeviceGroupModels(sequelize);
+const { DeviceGroup, DeviceGroupMember } = initDeviceGroupModels(sequelize);
+export const {
+  DeviceGroup: BluetoothDeviceGroup,
+  DeviceGroupMember: BluetoothDeviceGroupMember,
+} = initDeviceGroupModels(sequelize, true);
 initOtaModels(sequelize);
 initAppReleaseModel(sequelize);
 
 // 关联关系
 User.hasMany(Device, { foreignKey: 'userId', as: 'devices' });
 Device.belongsTo(User, { foreignKey: 'userId', as: 'owner' });
-User.hasMany(DeviceGroup, { foreignKey: 'userId', as: 'deviceGroups' });
-DeviceGroup.belongsTo(User, { foreignKey: 'userId', as: 'owner' });
-DeviceGroup.belongsToMany(Device, {
-  through: DeviceGroupMember,
-  foreignKey: 'groupId',
-  otherKey: 'deviceId',
-  as: 'devices',
-  onDelete: 'CASCADE',
-});
-Device.belongsToMany(DeviceGroup, {
-  through: DeviceGroupMember,
-  foreignKey: 'deviceId',
-  otherKey: 'groupId',
-  as: 'groups',
-  onDelete: 'CASCADE',
-});
+const associateGroups = (Group, Member, userAlias, deviceAlias) => {
+  User.hasMany(Group, { foreignKey: 'userId', as: userAlias });
+  Group.belongsTo(User, { foreignKey: 'userId', as: 'owner' });
+  Group.belongsToMany(Device, {
+    through: Member, foreignKey: 'groupId', otherKey: 'deviceId', as: 'devices', onDelete: 'CASCADE',
+  });
+  Device.belongsToMany(Group, {
+    through: Member, foreignKey: 'deviceId', otherKey: 'groupId', as: deviceAlias, onDelete: 'CASCADE',
+  });
+};
+associateGroups(DeviceGroup, DeviceGroupMember, 'deviceGroups', 'groups');
+associateGroups(BluetoothDeviceGroup, BluetoothDeviceGroupMember, 'bluetoothDeviceGroups', 'bluetoothGroups');
+
+// 仅当设备解绑、转移账号或删除时，清理两边的成员关系。
+export const clearDeviceMemberships = async (deviceId, transaction) => {
+  await DeviceGroupMember.destroy({ where: { deviceId }, transaction });
+  await BluetoothDeviceGroupMember.destroy({ where: { deviceId }, transaction });
+};
 
 // 同步数据库 (开发环境自动建表)
 export const syncDB = async () => {

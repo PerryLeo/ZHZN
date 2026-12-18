@@ -1,7 +1,7 @@
 import { networkDevices } from '../utils/bluetooth.js';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
-import { Device, User, DeviceGroup, DeviceGroupMember } from '../models/index.js';
+import { Device, User, DeviceGroup, DeviceGroupMember, clearDeviceMemberships } from '../models/index.js';
 import { compareByRemarkName } from '../utils/naturalSort.js';
 import { fail, paginate, success } from '../utils/response.js';
 
@@ -245,10 +245,7 @@ export const AdminController = {
         return fail(res, '设备已绑定，请先解绑后再删除', 409);
       }
 
-      await DeviceGroupMember.destroy({
-        where: { deviceId: device.id },
-        transaction,
-      });
+      await clearDeviceMemberships(device.id, transaction);
       await device.destroy({ transaction });
       await transaction.commit();
       return success(res, null, '设备删除成功');
@@ -278,10 +275,7 @@ export const AdminController = {
       }
 
       if (device.userId && device.userId !== user.id) {
-        await DeviceGroupMember.destroy({
-          where: { deviceId: device.id },
-          transaction,
-        });
+        await clearDeviceMemberships(device.id, transaction);
       }
       device.userId = user.id;
       device.status = 1;
@@ -308,10 +302,7 @@ export const AdminController = {
         return fail(res, '设备不存在', 404);
       }
 
-      await DeviceGroupMember.destroy({
-        where: { deviceId: device.id },
-        transaction,
-      });
+      await clearDeviceMemberships(device.id, transaction);
       device.userId = null;
       device.status = 0;
       device.online = 0;

@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
-import { User, Device, DeviceGroup, DeviceGroupMember } from '../models/index.js';
+import { User, Device, DeviceGroup, DeviceGroupMember, BluetoothDeviceGroup, BluetoothDeviceGroupMember, clearDeviceMemberships } from '../models/index.js';
 import config from '../config/index.js';
 import { success, fail, paginate } from '../utils/response.js';
 
@@ -217,16 +217,19 @@ export const UserController = {
       const pageSize = Math.min(Math.max(Number.parseInt(req.query.pageSize, 10) || 10, 1), 100);
       const groupId = Number.parseInt(req.query.groupId, 10);
       const where = { userId: req.user.id, status: 1 };
-      if (req.query.view !== 'bluetooth') Object.assign(where, networkDevices);
+      const bluetooth = req.query.view === 'bluetooth';
+      if (!bluetooth) Object.assign(where, networkDevices);
 
       if (Number.isInteger(groupId) && groupId > 0) {
-        const group = await DeviceGroup.findOne({
+        const Group = bluetooth ? BluetoothDeviceGroup : DeviceGroup;
+        const Member = bluetooth ? BluetoothDeviceGroupMember : DeviceGroupMember;
+        const group = await Group.findOne({
           where: { id: groupId, userId: req.user.id },
           attributes: ['id'],
         });
         if (!group) return fail(res, '设备分组不存在或不属于当前用户', 404);
 
-        const members = await DeviceGroupMember.findAll({
+        const members = await Member.findAll({
           where: { groupId },
           attributes: ['deviceId'],
         });
@@ -313,10 +316,7 @@ export const UserController = {
         return fail(res, '设备不存在或不属于当前用户', 404);
       }
 
-      await DeviceGroupMember.destroy({
-        where: { deviceId: device.id },
-        transaction,
-      });
+      await clearDeviceMemberships(device.id, transaction);
       device.userId = null;
       device.status = 0;
       device.online = 0;

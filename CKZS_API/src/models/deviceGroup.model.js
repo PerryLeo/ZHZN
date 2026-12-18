@@ -1,10 +1,9 @@
 import { DataTypes } from 'sequelize';
 
-export let DeviceGroup = null;
-export let DeviceGroupMember = null;
-
-export const initDeviceGroupModels = (sequelize) => {
-  DeviceGroup = sequelize.define('DeviceGroup', {
+export const initDeviceGroupModels = (sequelize, bluetooth = false) => {
+  const prefix = bluetooth ? 'bluetooth_' : '';
+  const model = bluetooth ? 'BluetoothDeviceGroup' : 'DeviceGroup';
+  const DeviceGroup = sequelize.define(model, {
     id: {
       type: DataTypes.INTEGER,
       primaryKey: true,
@@ -25,19 +24,19 @@ export const initDeviceGroupModels = (sequelize) => {
       comment: '分组所属用户 ID',
     },
   }, {
-    tableName: 'device_groups',
+    tableName: prefix + 'device_groups',
     timestamps: true,
     underscored: false,
     indexes: [
       {
         unique: true,
         fields: ['userId', 'name'],
-        name: 'uniq_device_group_user_name',
+        name: 'uniq_' + prefix + 'device_group_user_name',
       },
     ],
   });
 
-  DeviceGroupMember = sequelize.define('DeviceGroupMember', {
+  const DeviceGroupMember = sequelize.define(model + 'Member', {
     id: {
       type: DataTypes.INTEGER,
       primaryKey: true,
@@ -54,14 +53,14 @@ export const initDeviceGroupModels = (sequelize) => {
       comment: '设备 ID',
     },
   }, {
-    tableName: 'device_group_members',
+    tableName: prefix + 'device_group_members',
     timestamps: true,
     underscored: false,
     indexes: [
       {
         unique: true,
         fields: ['groupId', 'deviceId'],
-        name: 'uniq_device_group_member',
+        name: 'uniq_' + prefix + 'device_group_member',
       },
     ],
   });
