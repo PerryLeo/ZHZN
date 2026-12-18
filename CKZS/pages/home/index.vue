@@ -39,7 +39,7 @@
       </view>
     </view>
 
-    <view class="main-scroll" :key="activeTab">
+    <view class="main-scroll" :key="isBluetoothTab ? 'bluetooth-' + bluetoothPage : activeTab">
       <view class="scroll-inner">
         <!-- 两个设备页共用分组操作栏，各自保存分组和选中状态 -->
         <view class="section device-section">
@@ -166,19 +166,6 @@
               </view>
             </view>
           </view>
-          <view class="bound-pagination" v-if="!boundLoading && boundTotal > 0">
-            <view
-              class="pagination-btn"
-              :class="{ disabled: boundPage <= 1 }"
-              @click.stop="changeBoundPage(boundPage - 1)"
-            >上一页</view>
-            <text class="pagination-info">第 {{ boundPage }} / {{ boundTotalPages }} 页</text>
-            <view
-              class="pagination-btn"
-              :class="{ disabled: boundPage >= boundTotalPages }"
-              @click.stop="changeBoundPage(boundPage + 1)"
-            >下一页</view>
-          </view>
           <view class="bound-empty" v-if="!boundLoading && filteredBoundDevices.length === 0">
             <text>{{ selectedGroupId === 'all' ? '暂无已绑定设备' : '该分组暂无设备' }}</text>
           </view>
@@ -197,47 +184,54 @@
           </view>
 
           <uni-swipe-action>
-            <uni-swipe-action-item
-              v-for="item in sortedBluetoothDevices"
-              :key="item.deviceCode"
-              :right-options="swipeOptions"
-              :show="item.show"
-              @change="item.show = $event"
-              @click="onSwipeClick($event, item)"
-            >
-              <view class="device-card-container">
-                <view class="device-card" @click="toDeviceDetail(item)">
-                  <view class="device-icon-box">
-                    <text class="iconfont icon-lanya device-bt-icon"></text>
-                  </view>
-                  <view class="device-info">
-                    <view class="info-top">
-                    <text class="d-name">{{ item.remarkName || '未知设备' }}</text>
+            <view class="bluetooth-grid">
+              <view class="bluetooth-cell" v-for="item in pagedBluetoothDevices" :key="item.deviceCode">
+                <uni-swipe-action-item
+                  :right-options="swipeOptions"
+                  :show="item.show"
+                  @change="item.show = $event"
+                  @click="onSwipeClick($event, item)"
+                >
+                  <view class="device-card" @click="toDeviceDetail(item)">
+                    <view class="bluetooth-head">
+                      <view class="device-icon-box">
+                        <text class="iconfont icon-lanya device-bt-icon"></text>
+                      </view>
                       <text class="abnormal-tag" v-if="item.isAbnormal">异常</text>
-                    </view>
-                    <view class="info-bottom">
-                      <text class="d-id">{{ item.mac ? 'MAC: ' + item.mac : '请通过添加蓝牙设备补录 MAC' }}</text>
-                    </view>
-                  </view>
-                  <view class="device-action" v-if="item.canConnect">
-                    <view class="signal-box">
-                      <view class="signal-icon">
-                        <view class="signal-bar" :class="{ 'active': item.signalLevel >= 1 }"
-                          :style="{ backgroundColor: item.signalLevel >= 1 ? item.signalColor : '#E0E0E0' }"></view>
-                        <view class="signal-bar" :class="{ 'active': item.signalLevel >= 2 }"
-                          :style="{ backgroundColor: item.signalLevel >= 2 ? item.signalColor : '#E0E0E0' }"></view>
-                        <view class="signal-bar" :class="{ 'active': item.signalLevel >= 3 }"
-                          :style="{ backgroundColor: item.signalLevel >= 3 ? item.signalColor : '#E0E0E0' }"></view>
-                        <view class="signal-bar" :class="{ 'active': item.signalLevel >= 4 }"
-                          :style="{ backgroundColor: item.signalLevel >= 4 ? item.signalColor : '#E0E0E0' }"></view>
+                      <view class="device-action" v-if="item.canConnect">
+                        <view class="signal-icon">
+                          <view
+                            v-for="level in 4"
+                            :key="level"
+                            class="signal-bar"
+                            :style="{ backgroundColor: item.signalLevel >= level ? item.signalColor : '#E0E0E0' }"
+                          ></view>
+                        </view>
+                        <text class="d-status">可连接</text>
                       </view>
                     </view>
-                    <text class="d-status">可连接</text>
+                    <text class="d-name">{{ item.remarkName || '未知设备' }}</text>
+                    <text v-if="item.mac" class="d-id">MAC: {{ item.mac }}</text>
+                    <text v-else class="d-id missing-mac">点击补录 MAC 地址</text>
                   </view>
-                </view>
+                </uni-swipe-action-item>
               </view>
-            </uni-swipe-action-item>
+            </view>
           </uni-swipe-action>
+        </view>
+
+        <view class="bound-pagination" v-if="showDevicePagination">
+          <view
+            class="pagination-btn"
+            :class="{ disabled: devicePage <= 1 }"
+            @click.stop="changeDevicePage(devicePage - 1)"
+          >上一页</view>
+          <text class="pagination-info">第 {{ devicePage }} / {{ deviceTotalPages }} 页</text>
+          <view
+            class="pagination-btn"
+            :class="{ disabled: devicePage >= deviceTotalPages }"
+            @click.stop="changeDevicePage(devicePage + 1)"
+          >下一页</view>
         </view>
 
         <view class="empty-tip" v-if="activeTab === 'bluetooth' && !bluetoothLoading && filteredBluetoothDevices.length === 0">
@@ -434,7 +428,10 @@ const toggleGroupDropdown = () => {
 const selectDeviceGroup = async (groupId, tab = activeTab.value) => {
   groups.value[tab].selectedId = groupId;
   if (activeTab.value === tab) groupDropdownVisible.value = false;
-  if (tab === 'bluetooth') return;
+  if (tab === 'bluetooth') {
+    requestedBluetoothPage.value = 1;
+    return;
+  }
   boundPage.value = 1;
   await fetchBoundDevices();
 };
@@ -883,12 +880,6 @@ const fetchBoundDevices = async ({ throwOnError = false, refreshSummaryAfterStat
   }
 };
 
-const changeBoundPage = async (page) => {
-  if (boundLoading.value || page < 1 || page > boundTotalPages.value) return;
-  boundPage.value = page;
-  await fetchBoundDevices();
-};
-
 // ============ 蓝牙扫描（copy from index.vue）============
 const editModalVisible = ref(false);
 const editDeviceName = ref('');
@@ -958,7 +949,14 @@ const filteredBluetoothDevices = computed(() => {
   const ids = new Set(list.find(group => group.id === selectedId)?.deviceIds || []);
   return devices.value.filter(device => ids.has(device.id));
 });
-const sortedBluetoothDevices = computed(() => sortBluetoothDevices(filteredBluetoothDevices.value));
+// 扫描和统计覆盖整个分组，先按可连接状态和名称排序，再取当前页。
+const requestedBluetoothPage = ref(1);
+const bluetoothTotalPages = computed(() => Math.ceil(filteredBluetoothDevices.value.length / DEVICE_PAGE_SIZE));
+const bluetoothPage = computed(() => Math.min(requestedBluetoothPage.value, bluetoothTotalPages.value || 1));
+const pagedBluetoothDevices = computed(() => {
+  const start = (bluetoothPage.value - 1) * DEVICE_PAGE_SIZE;
+  return sortBluetoothDevices(filteredBluetoothDevices.value).slice(start, start + DEVICE_PAGE_SIZE);
+});
 const connectableCount = computed(() => filteredBluetoothDevices.value.filter(d => d.canConnect).length);
 
 const startSilentScan = () => {
@@ -1073,6 +1071,23 @@ onMounted(() => {
 });
 
 const bluetoothLoading = ref(false);
+const devicePage = computed(() => isBluetoothTab.value ? bluetoothPage.value : boundPage.value);
+const deviceTotalPages = computed(() => isBluetoothTab.value ? bluetoothTotalPages.value : boundTotalPages.value);
+const showDevicePagination = computed(() => isBluetoothTab.value
+  ? !bluetoothLoading.value && bluetoothTotalPages.value > 0
+  : !boundLoading.value && boundTotal.value > 0);
+
+const changeDevicePage = async page => {
+  if (!showDevicePagination.value || page < 1 || page > deviceTotalPages.value) return;
+  if (isBluetoothTab.value) {
+    pagedBluetoothDevices.value.forEach(device => { device.show = 'none'; });
+    requestedBluetoothPage.value = page;
+    return;
+  }
+  boundPage.value = page;
+  await fetchBoundDevices();
+};
+
 let bluetoothRequest = 0;
 const refreshBluetooth = async () => {
   const request = ++bluetoothRequest;
@@ -1132,8 +1147,8 @@ onUnmounted(() => {
 
 // ============ 滑动操作 ============
 const swipeOptions = ref([
-  { text: '编辑', style: { backgroundColor: '#FF8C00' } },
-  { text: '解绑', style: { backgroundColor: '#FF4D4F' } }
+  { text: '编辑', style: { backgroundColor: '#FF8C00', fontSize: '14px' } },
+  { text: '解绑', style: { backgroundColor: '#FF4D4F', fontSize: '14px' } }
 ]);
 
 const onSwipeClick = (e, item) => {
@@ -2197,91 +2212,102 @@ const toBoundDevice = (item) => {
 }
 
 /* ===== 蓝牙设备卡片 ===== */
-.device-card-container {
-  width: 100%;
-  padding: 10rpx;
-  box-sizing: border-box;
+.bluetooth-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
 }
 
-.device-card {
-  background-color: #FFFFFF;
-  border-radius: 32rpx;
-  padding: 24rpx 30rpx;
-  display: flex;
-  align-items: center;
-  box-shadow: 0 2rpx 10rpx rgba(45, 49, 57, 0.025), 0 10rpx 28rpx rgba(45, 49, 57, 0.025);
-  transition: all 0.2s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+.bluetooth-cell {
+  width: calc(50% - 12rpx);
+  min-width: 0;
+  margin-bottom: 24rpx;
+  border-radius: 24rpx;
+  overflow: hidden;
+  box-shadow: 0 5rpx 20rpx rgba(45, 49, 57, 0.05);
 
-  &:active {
-    transform: scale(0.96);
-    box-shadow: 0 2rpx 8rpx rgba(45, 49, 57, 0.02);
+  :deep(.uni-swipe_button) {
+    padding: 0 26rpx;
   }
 }
 
-.device-icon-box {
-  width: 80rpx;
-  height: 80rpx;
-  background-color: #F8F9FB;
-  border-radius: 24rpx;
-  margin-right: 24rpx;
+.device-card {
+  background: #FFFFFF;
+  padding: 20rpx;
+  transition: background-color 0.18s ease;
+
+  &:active { background: #FFF9F2; }
+}
+
+.bluetooth-head,
+.device-icon-box,
+.device-action {
   display: flex;
   align-items: center;
+}
+
+.device-icon-box {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 16rpx;
+  background: #FFF4E6;
   justify-content: center;
 }
 
 .device-bt-icon {
-  font-size: 40rpx;
+  font-size: 34rpx;
   color: $primary-color;
 }
 
-.device-info {
-  flex: 1;
-}
-
-.info-top {
-  display: flex;
-  align-items: center;
-  margin-bottom: 4rpx;
-}
-
-.d-name {
-  font-size: 32rpx;
-  font-weight: 600;
-  color: #2D3139;
-  margin-right: 12rpx;
-}
-
 .abnormal-tag {
+  margin-left: 10rpx;
   font-size: 18rpx;
   background-color: #FF4D4F;
   color: #FFFFFF;
   padding: 2rpx 10rpx;
   border-radius: 6rpx;
-  flex-shrink: 0;
 }
 
-.info-bottom {
-  display: flex;
-  align-items: center;
+.d-name {
+  display: block;
+  margin: 14rpx 0 6rpx;
+  font-size: 30rpx;
+  line-height: 42rpx;
+  font-weight: 600;
+  color: #2D3139;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .d-id {
-  font-size: 22rpx;
-  color: #AAB0BB;
+  display: block;
+  font: 20rpx/30rpx monospace;
+  color: #858C99;
+  white-space: nowrap;
+
+  &.missing-mac {
+    font-family: inherit;
+    color: $primary-dark;
+  }
 }
 
 .device-action {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  margin-left: 20rpx;
-}
+  margin-left: auto;
 
-.signal-box {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  margin-bottom: 8rpx;
+  .signal-icon {
+    height: 26rpx;
+    margin-right: 10rpx;
+  }
+
+  .signal-bar {
+    width: 5rpx;
+
+    &:nth-child(1) { height: 8rpx; }
+    &:nth-child(2) { height: 14rpx; }
+    &:nth-child(3) { height: 20rpx; }
+    &:nth-child(4) { height: 26rpx; }
+  }
 }
 
 .signal-icon {
