@@ -80,6 +80,7 @@
 </template>
 
 <script setup>
+import { getGuestDevices, saveGuestDevices } from '@/common/bluetoothStorage.js';
 import { onMounted, onUnmounted, reactive } from 'vue';
 
 import { onLoad, onShow } from '@dcloudio/uni-app';
@@ -193,7 +194,7 @@ const executeNativeDiscovery = () => {
     stopScan();
     state.isScanning = true;
     state.devices = [];
-    const saved = account ? [] : uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
+    const saved = account ? [] : getGuestDevices();
     const savedMacs = Array.isArray(saved) ? saved.map(d => d.mac) : [];
     receiver = plus.android.implements('io.dcloud.android.content.BroadcastReceiver', {
         onReceive: function (context, intent) {
@@ -256,10 +257,10 @@ const connectDevice = (device) => {
                 throw new Error('Socket 未连接');
             }
             getApp().globalData.sppSocket = socket;
-            const saved = account ? [] : uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
+            const saved = account ? [] : getGuestDevices();
             if (!account && !saved.find(d => d.mac === device.mac)) {
                 saved.push({ name: device.name, initialName: device.name, remarkName: device.name, mac: device.mac, addTime: Date.now() });
-                uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
+                saveGuestDevices(saved);
             }
             uni.showToast({ title: '连接成功', icon: 'success', duration: 2000 });
             setTimeout(() => {

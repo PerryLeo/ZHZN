@@ -102,6 +102,7 @@
 </template>
 
 <script setup>
+import { getGuestDevices, saveGuestDevices } from '@/common/bluetoothStorage.js';
 import { ref, computed, onUnmounted } from 'vue';
 import { onShow, onHide } from '@dcloudio/uni-app';
 import { sortBluetoothDevices } from '@/common/bluetoothDeviceSort.js';
@@ -156,7 +157,7 @@ const getSignalColor = (level) => {
 const normalizeMac = (mac) => String(mac || '').replace(/[^0-9A-F]/gi, '').toUpperCase();
 
 const loadSavedDevices = () => {
-	const saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
+	const saved = getGuestDevices();
 	let hasMigration = false;
 	devices.value = saved.map(d => {
 		if (!d.remarkName) {
@@ -177,7 +178,7 @@ const loadSavedDevices = () => {
 		show: 'none'
 		};
 	});
-	if (hasMigration) uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
+	if (hasMigration) saveGuestDevices(saved);
 };
 
 const sortedBluetoothDevices = computed(() => sortBluetoothDevices(devices.value));
@@ -313,7 +314,7 @@ const onSwipeClick = (e, item) => {
 			success: res => {
 				if (res.confirm) {
 					devices.value = devices.value.filter(d => d.mac !== item.mac);
-					uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', devices.value.map(({ name, initialName, remarkName, deviceCode, mac, addTime }) => ({ name, initialName, remarkName, deviceCode, mac, addTime })));
+					saveGuestDevices(devices.value.map(({ name, initialName, remarkName, deviceCode, mac, addTime }) => ({ name, initialName, remarkName, deviceCode, mac, addTime })));
 					uni.showToast({ title: '已删除', icon: 'success' });
 				} else {
 					item.show = 'none';
@@ -340,12 +341,12 @@ const confirmEdit = () => {
 		match.remarkName = newName;
 	}
 
-	const saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
+	const saved = getGuestDevices();
 	const sItem = saved.find(d => d.mac === editingItem.value.mac);
 	if (sItem) {
 		sItem.remarkName = newName;
 		sItem.initialName = sItem.initialName || sItem.name;
-		uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
+		saveGuestDevices(saved);
 	}
 
 	uni.showToast({ title: '备注名称已保存', icon: 'success' });

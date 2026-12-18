@@ -39,7 +39,34 @@ test('蓝牙账号绑定、旧设备补录、备注与归属校验', async t => 
   assert.equal(dtu.mac, 'AA:BB:CC:DD:EE:02');
   assert.equal((await call('bindDevice', { ...fill, deviceCode: '987' })).status, 403);
   assert.equal((await call('bindDevice', { ...legacy, deviceCode: '0000' })).status, 400);
+  const upgrade = { deviceName: 'JDY-2', deviceCode: '987654321', mac: bt.mac, upgradeFrom: first.deviceCode };
+  const originalBindAt = first.bindAt;
+  assert.equal((await call('bindDevice', upgrade, 2)).status, 409);
+  assert.equal((await call('bindDevice', { ...upgrade, deviceCode: legacy.deviceCode })).status, 409);
+  assert.equal((await call('bindDevice', { ...upgrade, mac: 'AABBCCDDEE03', upgradeFrom: 'BT-AABBCCDDEE03' })).status, 409);
+  assert.equal(first.deviceType, 'bluetooth');
+  const upgraded = await call('bindDevice', upgrade);
+  assert.equal(upgraded.status, 200);
+  assert.equal(upgraded.data, first);
+  assert.equal(first.deviceCode, upgrade.deviceCode);
+  assert.equal(first.deviceType, 'dtu');
+  assert.equal(first.deviceName, 'JDY-1');
+  assert.equal(first.remarkName, '一号');
+  assert.equal(first.bindAt, originalBindAt);
+  assert.equal(first.userId, 1);
+  assert.equal((await call('bindDevice', upgrade)).status, 200);
   assert.equal(devices.length, 2);
+
+  const cached = { ...bt, mac: 'AABBCCDDEE04', remarkName: '旧蓝牙备注' };
+  const imported = (await call('bindDevice', cached)).data;
+  assert.equal(imported.deviceName, bt.deviceName);
+  assert.equal(imported.remarkName, cached.remarkName);
+  const cached4g = { ...legacy, mac: 'AABBCCDDEE05', deviceCode: '777', remarkName: '旧4G备注' };
+  assert.equal((await call('bindDevice', cached4g)).data.remarkName, cached4g.remarkName);
+  await call('updateDeviceRemark', { deviceCode: imported.deviceCode, remarkName: '新备注' });
+  await call('bindDevice', cached);
+  assert.equal(imported.remarkName, '新备注');
+  assert.equal((await call('bindDevice', cached, 2)).status, 409);
 });
 
 test('4G 列表与汇总排除纯蓝牙，蓝牙视图包含当前账号全部绑定设备', async t => {

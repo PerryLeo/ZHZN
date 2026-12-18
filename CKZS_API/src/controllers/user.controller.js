@@ -103,9 +103,15 @@ export const UserController = {
       const mac = normalizeMac(req.body.mac);
       const bluetooth = req.body.deviceType === 'bluetooth';
       const backfill = req.body.backfillOnly === true;
+      const upgradeFrom = req.body.upgradeFrom;
+      if (upgradeFrom != null && (bluetooth || backfill || !mac || upgradeFrom !== 'BT-' + mac.replace(/:/g, ''))) {
+        return fail(res, '原蓝牙设备编码与地址不匹配');
+      }
       if ((bluetooth || backfill || req.body.mac != null) && !mac) return fail(res, '蓝牙地址无效');
       if (bluetooth && (req.body.deviceCode || backfill)) return fail(res, '设备类型与编码不匹配');
       const deviceCode = bluetooth ? 'BT-' + mac.replace(/:/g, '') : String(req.body.deviceCode || '').trim();
+      const remarkName = String(req.body.remarkName || '').trim();
+      if (remarkName.length > 100) return fail(res, '备注名称不能超过 100 个字符');
       // initialName 兼容旧版 App。
       const deviceName = String(req.body.deviceName || req.body.initialName || '').trim();
       if (!deviceCode) return fail(res, '缺少必填参数: deviceCode');
@@ -126,6 +132,21 @@ export const UserController = {
       }
       if (mac) {
         const linked = await Device.findOne({ where: { mac }, transaction, lock: transaction.LOCK.UPDATE });
+        // 从已绑定列表发起升级时，原记录失效不能回退到新建设备。
+        if (upgradeFrom && (!linked || linked.userId !== req.user.id || linked.status !== 1 ||
+            (linked.deviceCode !== upgradeFrom && linked.deviceCode !== deviceCode))) {
+          await transaction.rollback();
+          return fail(res, '原设备绑定已变更，请刷新列表', 409);
+        }
+        if (!device && !bluetooth && !backfill && linked?.deviceType === 'bluetooth') {
+          if (linked.userId && linked.userId !== req.user.id) {
+            await transaction.rollback();
+            return fail(res, '设备已被其他用户绑定', 409);
+          }
+          device = linked;
+          device.deviceCode = deviceCode;
+          device.deviceType = 'dtu';
+        }
         if ((linked && linked.deviceCode !== deviceCode) || (device?.mac && device.mac !== mac)) {
           await transaction.rollback();
           return fail(res, '蓝牙地址与已登记设备不一致', 409);
@@ -158,7 +179,7 @@ export const UserController = {
       device.userId = req.user.id;
       device.status = 1;
       device.online = 0;
-      device.remarkName = device.deviceName;
+      device.remarkName = remarkName || device.deviceName;
       device.bindAt = new Date();
       await device.save({ transaction });
       await transaction.commit();

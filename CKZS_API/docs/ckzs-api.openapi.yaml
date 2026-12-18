@@ -183,12 +183,38 @@ paths:
       x-apifox-folder: 设备分组
       operationId: createDeviceGroup
       summary: 创建设备分组
-      description: 仅能将当前用户已绑定的设备加入分组。
+      description: 仅能将当前用户已绑定的 4G 设备加入分组。
       security: [{ bearerAuth: [] }]
       requestBody:
         $ref: '#/components/requestBodies/CreateGroupRequest'
       responses:
         '201': { $ref: '#/components/responses/JsonResponse' }
+
+  /api/device-groups/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    put:
+      tags: [设备分组]
+      x-apifox-folder: 设备分组
+      operationId: updateDeviceGroup
+      summary: 修改分组名称和成员
+      description: 提交当前用户已绑定的 4G 设备 ID 完整列表，空数组清空成员并保留分组。
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        $ref: '#/components/requestBodies/UpdateGroupRequest'
+      responses:
+        '200': { $ref: '#/components/responses/JsonResponse' }
+        '400': { $ref: '#/components/responses/JsonResponse' }
+        '404': { $ref: '#/components/responses/JsonResponse' }
+    delete:
+      tags: [设备分组]
+      x-apifox-folder: 设备分组
+      operationId: deleteDeviceGroup
+      summary: 删除分组及其成员关系，保留设备绑定
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/JsonResponse' }
+        '404': { $ref: '#/components/responses/JsonResponse' }
 
   /api/ota/start:
     post:
@@ -712,6 +738,19 @@ components:
               deviceIds:
                 type: array
                 minItems: 1
+                items: { type: integer }
+    UpdateGroupRequest:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name, deviceIds]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 50 }
+              deviceIds:
+                type: array
+                minItems: 0
                 items: { type: integer }
     CreateDeviceRequest:
       required: true

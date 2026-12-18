@@ -77,9 +77,12 @@
                 <text>检测中</text>
               </view>
               <text class="group-total" v-else-if="!boundLoading">{{ boundTotal }} 台</text>
-              <view class="section-add-btn" @click.stop="openGroupModal">
-                <view class="section-add-icon"></view>
-                <text>新建分组</text>
+              <view class="group-actions">
+                <view v-if="selectedGroup" class="section-add-btn group-edit-btn" @click.stop="openGroupModal(selectedGroup)">编辑分组</view>
+                <view class="section-add-btn" @click.stop="openGroupModal()">
+                  <view class="section-add-icon"></view>
+                  <text>新建分组</text>
+                </view>
               </view>
             </view>
             <view class="group-dropdown-mask" v-if="groupDropdownVisible" @click="groupDropdownVisible = false"></view>
@@ -293,8 +296,8 @@
       <view class="group-modal" @click.stop>
         <view class="group-modal-header">
           <view>
-            <text class="group-modal-title">新建设备分组</text>
-            <text class="group-modal-subtitle">设置名称并选择需要加入的设备</text>
+            <text class="group-modal-title">{{ editingGroup ? '编辑分组' : '新建设备分组' }}</text>
+            <text class="group-modal-subtitle">{{ editingGroup ? '勾选加入，取消勾选移出，设备仍保持绑定' : '设置名称并选择需要加入的设备' }}</text>
           </view>
           <view class="group-modal-close" @click="closeGroupModal">×</view>
         </view>
@@ -304,6 +307,7 @@
             <input
               class="group-name-input"
               v-model="groupName"
+              :disabled="groupSubmitting"
               maxlength="50"
               placeholder="请输入分组名称"
               placeholder-style="color: #B5BAC4;"
@@ -313,7 +317,7 @@
             <text class="group-field-label">选择设备</text>
             <text class="group-selected-count">已选 {{ selectedGroupDeviceIds.length }} 台</text>
           </view>
-          <scroll-view scroll-y class="group-device-list">
+          <scroll-view scroll-y class="group-device-list" :key="groupCandidatePage">
             <text class="group-device-loading" v-if="groupCandidateLoading">加载中...</text>
             <view
               class="group-device-item"
@@ -326,14 +330,15 @@
                 <text class="iconfont icon-online"></text>
               </view>
               <view class="group-device-info">
-                <text class="group-device-name">{{ device.remarkName }}</text>
+                <text class="group-device-name">{{ device.remarkName || device.deviceName || device.deviceCode }}</text>
                 <text class="group-device-code">{{ device.deviceCode }}</text>
               </view>
               <view class="group-device-check" :class="{ checked: isGroupDeviceSelected(device.id) }">
                 <view class="group-device-checkmark"></view>
               </view>
             </view>
-            <view class="group-device-empty" v-if="!groupCandidateLoading && groupCandidateDevices.length === 0">暂无可选设备</view>
+            <view v-if="groupCandidateError" class="group-device-empty" @click="fetchGroupCandidateDevices">加载失败，点击重试</view>
+            <view class="group-device-empty" v-else-if="!groupCandidateLoading && groupCandidateDevices.length === 0">暂无可选设备</view>
           </scroll-view>
           <view class="group-device-pagination" v-if="groupCandidateTotalPages > 1">
             <view
@@ -350,9 +355,10 @@
           </view>
         </view>
         <view class="group-modal-footer">
+          <button v-if="editingGroup" class="group-delete-btn" :disabled="groupSubmitting" @click="confirmDeleteGroup">删除分组</button>
           <button class="group-cancel-btn" @click="closeGroupModal">取消</button>
-          <button class="group-create-btn" :disabled="groupSubmitting" @click="createDeviceGroup">
-            {{ groupSubmitting ? '创建中...' : '创建分组' }}
+          <button class="group-create-btn" :disabled="groupSubmitting || groupCandidateLoading || groupCandidateError" @click="saveDeviceGroup">
+            {{ editingGroup ? '保存修改' : '创建分组' }}
           </button>
         </view>
       </view>
@@ -365,7 +371,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { onLoad, onShow, onHide } from '@dcloudio/uni-app';
 import { sortBluetoothDevices } from '@/common/bluetoothDeviceSort.js';
-import { fetchAccountDevices, backfillMacs } from '@/common/accountBluetooth.js';
+import { fetchAccountDevices, importCachedBluetoothDevices } from '@/common/accountBluetooth.js';
 import http from '@/common/request.js';
 
 // ============ 已绑定设备 ============
@@ -400,10 +406,10 @@ const groupCandidateLoading = ref(false);
 const groupCandidatePage = ref(1);
 const groupCandidateTotalPages = ref(0);
 
-const selectedGroupName = computed(() => {
-  if (selectedGroupId.value === 'all') return '全部设备';
-  return deviceGroups.value.find(group => group.id === selectedGroupId.value)?.name || '全部设备';
-});
+const editingGroup = ref(null);
+const groupCandidateError = ref(false);
+const selectedGroup = computed(() => deviceGroups.value.find(group => group.id === selectedGroupId.value));
+const selectedGroupName = computed(() => selectedGroup.value?.name || '全部设备');
 
 const filteredBoundDevices = computed(() => {
   return boundDevices.value;
@@ -422,22 +428,24 @@ const selectDeviceGroup = async (groupId) => {
   await fetchBoundDevices();
 };
 
+let groupRequest = 0;
 const fetchDeviceGroups = async (throwOnError = false) => {
+  const request = ++groupRequest;
   groupLoading.value = true;
   try {
     const list = await http.get('/api/device-groups');
+    if (request !== groupRequest) return;
     deviceGroups.value = Array.isArray(list) ? list : [];
     if (
       selectedGroupId.value !== 'all' &&
       !deviceGroups.value.some(group => group.id === selectedGroupId.value)
     ) {
-      selectedGroupId.value = 'all';
+      await selectDeviceGroup('all');
     }
   } catch (error) {
-    deviceGroups.value = [];
     if (throwOnError) throw error;
   } finally {
-    groupLoading.value = false;
+    if (request === groupRequest) groupLoading.value = false;
   }
 };
 
@@ -457,20 +465,24 @@ const fetchDeviceSummary = async (throwOnError = false) => {
 
 const formatSummaryValue = (value) => Number.isFinite(value) ? String(value) : '--';
 
+let candidateRequest = 0;
 const fetchGroupCandidateDevices = async () => {
+  const request = ++candidateRequest;
+  groupCandidateDevices.value = [];
+  groupCandidateError.value = false;
   groupCandidateLoading.value = true;
   try {
     const result = await http.get('/api/users/devices', {
       page: groupCandidatePage.value,
       pageSize: DEVICE_PAGE_SIZE
     });
+    if (request !== candidateRequest) return;
     groupCandidateDevices.value = Array.isArray(result?.list) ? result.list : [];
     groupCandidateTotalPages.value = Number(result?.totalPages) || 0;
   } catch (error) {
-    groupCandidateDevices.value = [];
-    groupCandidateTotalPages.value = 0;
+    if (request === candidateRequest) groupCandidateError.value = true;
   } finally {
-    groupCandidateLoading.value = false;
+    if (request === candidateRequest) groupCandidateLoading.value = false;
   }
 };
 
@@ -480,26 +492,30 @@ const changeGroupCandidatePage = async (page) => {
   await fetchGroupCandidateDevices();
 };
 
-const openGroupModal = async () => {
+const openGroupModal = async (group = null) => {
   groupDropdownVisible.value = false;
   if (boundLoading.value) {
     uni.showToast({ title: '设备加载中，请稍后', icon: 'none' });
     return;
   }
-  if (allBoundTotal.value === 0) {
+  if (!group && allBoundTotal.value === 0) {
     uni.showToast({ title: '暂无可分组设备', icon: 'none' });
     return;
   }
-  groupName.value = '';
-  selectedGroupDeviceIds.value = [];
+  editingGroup.value = group;
+  groupName.value = group?.name || '';
+  selectedGroupDeviceIds.value = (group?.deviceIds || []).map(Number);
   groupCandidatePage.value = 1;
+  groupCandidateTotalPages.value = 0;
   groupModalVisible.value = true;
   await fetchGroupCandidateDevices();
 };
 
 const closeGroupModal = () => {
   if (groupSubmitting.value) return;
+  candidateRequest++;
   groupModalVisible.value = false;
+  editingGroup.value = null;
   groupName.value = '';
   selectedGroupDeviceIds.value = [];
 };
@@ -509,48 +525,72 @@ const isGroupDeviceSelected = (deviceId) => {
 };
 
 const toggleGroupDevice = (deviceId) => {
+  if (groupSubmitting.value) return;
   const id = Number(deviceId);
   const index = selectedGroupDeviceIds.value.indexOf(id);
   if (index === -1) selectedGroupDeviceIds.value.push(id);
   else selectedGroupDeviceIds.value.splice(index, 1);
 };
 
-const createDeviceGroup = async () => {
-  const name = groupName.value.trim();
-  if (!name) {
-    uni.showToast({ title: '请输入分组名称', icon: 'none' });
-    return;
-  }
-  if (selectedGroupDeviceIds.value.length === 0) {
-    uni.showToast({ title: '请至少选择一台设备', icon: 'none' });
-    return;
-  }
+const submitGroupChange = async (action, message) => {
   if (groupSubmitting.value) return;
-
   groupSubmitting.value = true;
-  uni.showLoading({ title: '正在创建...', mask: true });
+  uni.showLoading({ title: '处理中...', mask: true });
   try {
-    const created = await http.post('/api/device-groups', {
-      name,
-      deviceIds: selectedGroupDeviceIds.value
-    });
-    await fetchDeviceGroups();
-    selectedGroupId.value = created?.id || 'all';
-    boundPage.value = 1;
-    await fetchBoundDevices();
-    groupModalVisible.value = false;
-    groupName.value = '';
-    selectedGroupDeviceIds.value = [];
-    uni.showToast({ title: '分组创建成功', icon: 'success' });
+    const group = await action();
+    // 使用接口返回的完整成员列表，避免旧请求覆盖本次修改。
+    groupRequest++;
+    groupLoading.value = false;
+    if (!group) {
+      deviceGroups.value = deviceGroups.value.filter(item => item.id !== editingGroup.value.id);
+    } else if (editingGroup.value) {
+      deviceGroups.value = deviceGroups.value.map(item => item.id === group.id ? group : item);
+    } else {
+      deviceGroups.value.unshift(group);
+    }
+    groupSubmitting.value = false;
+    closeGroupModal();
+    await selectDeviceGroup(group?.id || 'all');
+    uni.hideLoading();
+    uni.showToast({ title: message, icon: 'success' });
   } catch (error) {
-    uni.showToast({
-      title: typeof error === 'string' ? error : '分组创建失败',
-      icon: 'none'
-    });
-  } finally {
     groupSubmitting.value = false;
     uni.hideLoading();
+    const title = typeof error === 'string' ? error.replace(/^HTTP \d+:\s*/, '') : '操作失败，请重试';
+    uni.showToast({ title, icon: 'none' });
   }
+};
+
+const saveDeviceGroup = () => {
+  if (groupCandidateLoading.value || groupCandidateError.value) return;
+  const name = groupName.value.trim();
+  const id = editingGroup.value?.id;
+  if (!name) return uni.showToast({ title: '请输入分组名称', icon: 'none' });
+  if (!id && !selectedGroupDeviceIds.value.length) {
+    return uni.showToast({ title: '请至少选择一台设备', icon: 'none' });
+  }
+  const data = { name, deviceIds: [...selectedGroupDeviceIds.value] };
+  return id
+    ? submitGroupChange(() => http.put(`/api/device-groups/${id}`, data), '分组已更新')
+    : submitGroupChange(() => http.post('/api/device-groups', data), '分组创建成功');
+};
+
+const confirmDeleteGroup = () => {
+  const group = editingGroup.value;
+  if (!group || groupSubmitting.value) return;
+  uni.showModal({
+    title: '删除分组',
+    content: `确定删除“${group.name}”吗？组内设备仍保留在“全部设备”中，其他分组不受影响。`,
+    confirmText: '删除',
+    confirmColor: '#FF4D4F',
+    success: res => {
+      if (!res.confirm || editingGroup.value?.id !== group.id) return;
+      submitGroupChange(async () => {
+        await http.delete(`/api/device-groups/${group.id}`);
+        return null;
+      }, '分组已删除');
+    }
+  });
 };
 
 const DEVICE_ACTION_COMMANDS = {
@@ -770,7 +810,9 @@ const getMetricValueClass = (value, type) => {
   return 'metric-value-success';
 };
 
+let boundRequest = 0;
 const fetchBoundDevices = async ({ throwOnError = false, refreshSummaryAfterStatus = true } = {}) => {
+  const request = ++boundRequest;
   boundLoading.value = true;
   try {
     const params = {
@@ -780,6 +822,7 @@ const fetchBoundDevices = async ({ throwOnError = false, refreshSummaryAfterStat
     if (selectedGroupId.value !== 'all') params.groupId = selectedGroupId.value;
 
     const result = await http.get('/api/users/devices', params);
+    if (request !== boundRequest) return;
     boundTotal.value = Number(result?.total) || 0;
     if (selectedGroupId.value === 'all') allBoundTotal.value = boundTotal.value;
     boundTotalPages.value = Number(result?.totalPages) || 0;
@@ -808,13 +851,14 @@ const fetchBoundDevices = async ({ throwOnError = false, refreshSummaryAfterStat
       fetchBoundDeviceStatuses(boundDevices.value);
     }
   } catch (e) {
+    if (request !== boundRequest) return;
     boundDevices.value = [];
     boundTotal.value = 0;
     boundTotalPages.value = 0;
     if (!throwOnError) deviceSummary.value = createEmptyDeviceSummary();
     if (throwOnError) throw e;
   } finally {
-    boundLoading.value = false;
+    if (request === boundRequest) boundLoading.value = false;
   }
 };
 
@@ -1011,8 +1055,6 @@ const refreshBluetooth = async () => {
   try {
     const list = await fetchAccountDevices();
     if (request !== bluetoothRequest || !pageVisible || activeTab.value !== 'bluetooth') return;
-    await backfillMacs(list, () => request === bluetoothRequest && pageVisible && activeTab.value === 'bluetooth');
-    if (request !== bluetoothRequest || !pageVisible || activeTab.value !== 'bluetooth') return;
     devices.value = list.map(toBluetoothDevice);
     if (list.some(item => item.mac)) startSilentScan();
   } catch {
@@ -1030,9 +1072,19 @@ const switchTab = tab => {
   else stopSilentScan();
 };
 
+let importStarted = false;
 onShow(() => {
   pageVisible = true;
-  fetchBoundDevices();
+  const initialList = fetchBoundDevices();
+  if (!importStarted) {
+    importStarted = true;
+    // 迁移与首屏加载并行，完成后只刷新一次。
+    Promise.all([initialList, importCachedBluetoothDevices()]).then(([, changed]) => {
+      if (!changed || !pageVisible) return;
+      fetchBoundDevices();
+      if (activeTab.value === 'bluetooth' && !isConnecting) refreshBluetooth();
+    }).catch(error => console.warn('历史蓝牙设备导入失败', error?.message));
+  }
   fetchDeviceSummary();
   fetchDeviceGroups();
   // 从设备详情返回时释放旧连接
@@ -1661,6 +1713,16 @@ const toBoundDevice = (item) => {
   color: #AAB0BB;
 }
 
+.group-actions {
+  display: flex;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.group-edit-btn {
+  margin-right: 16rpx;
+}
+
 .section-add-btn {
   display: flex;
   align-items: center;
@@ -2285,6 +2347,8 @@ const toBoundDevice = (item) => {
 }
 
 .group-modal {
+  display: flex;
+  flex-direction: column;
   width: 650rpx;
   max-width: 100%;
   max-height: 86vh;
@@ -2336,6 +2400,8 @@ const toBoundDevice = (item) => {
 }
 
 .group-modal-body {
+  min-height: 0;
+  overflow-y: auto;
   padding: 0 32rpx 28rpx;
 }
 
@@ -2543,10 +2609,12 @@ const toBoundDevice = (item) => {
   display: flex;
 }
 
+.group-delete-btn,
 .group-cancel-btn,
 .group-create-btn {
   flex: 1;
   height: 82rpx;
+  padding: 0;
   margin: 0;
   border-radius: 20rpx;
   display: flex;
@@ -2558,6 +2626,13 @@ const toBoundDevice = (item) => {
   &::after {
     border: none;
   }
+}
+
+.group-delete-btn {
+  margin-right: 16rpx;
+  padding: 0;
+  color: #E5484D;
+  background: #FFF1F1;
 }
 
 .group-cancel-btn {

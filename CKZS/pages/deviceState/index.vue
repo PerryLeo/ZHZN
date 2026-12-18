@@ -301,12 +301,17 @@ const sendInitCommand = () => {
     return false;
 };
 
+const isPureBluetooth = () => /^BT-[A-F0-9]{12}$/.test(state.deviceCode);
+
 const bindDevice = async (imei = '') => {
-    if (!state.account || binding || state.deviceCode || !uni.getStorageSync(TOKEN_KEY)) return;
+    if (!state.account || binding || !uni.getStorageSync(TOKEN_KEY)) return;
+    const upgrading = !!imei && isPureBluetooth();
+    if (state.deviceCode && !upgrading) return;
     binding = true;
     try {
         const device = await http.post('/api/users/bindDevice', {
             ...(imei ? { deviceCode: imei } : { deviceType: 'bluetooth' }),
+            ...(upgrading ? { upgradeFrom: state.deviceCode } : {}),
             deviceName: state.initialName,
             mac: state.mac,
         });
@@ -324,7 +329,7 @@ const bindDevice = async (imei = '') => {
 
 // 老固件可能分行返回状态和 IMEI，等待两轮查询的时间再确认。
 const checkDeviceIdentity = (text, hasStatus) => {
-    if (!state.account || state.deviceCode || binding) return;
+    if (!state.account || binding || imeiReceived || (state.deviceCode && !isPureBluetooth())) return;
     const field = text.match(/(?:^|\|)DTU_IMEI:\s*([^|]*)/i);
     const imei = field?.[1].trim();
     if (imei && /^\d+$/.test(imei) && !/^0+$/.test(imei)) {
@@ -335,7 +340,7 @@ const checkDeviceIdentity = (text, hasStatus) => {
         bindDevice(imei);
         return;
     }
-    if (imeiReceived || prompted || bluetoothTimer || !(field || hasStatus || /(?:^|\|)Ver:|\$[0-9a-z]=/i.test(text))) return;
+    if (state.deviceCode || prompted || bluetoothTimer || !(field || hasStatus || /(?:^|\|)Ver:|\$[0-9a-z]=/i.test(text))) return;
     bluetoothTimer = setTimeout(() => {
         bluetoothTimer = null;
         if (!connected.value || state.deviceCode || binding) return;
@@ -372,6 +377,7 @@ const requestDeviceData = (manual = false) => {
     if (!sendInitCommand()) return;
     if (manual) {
         prompted = false;
+        imeiReceived = false;
         isRefreshing.value = true;
         uni.showLoading({ title: '正在刷新...', mask: true });
     }

@@ -1,7 +1,14 @@
 <script>
+import { getGuestDevices } from '@/common/bluetoothStorage.js';
 import { checkAndOpenAppUpdate } from '@/common/appUpdate.js';
 export default {
-	onLaunch: function () { },
+	onLaunch: function () {
+		try {
+			getGuestDevices();
+		} catch {
+			console.warn('游客设备缓存初始化失败，保留原缓存');
+		}
+	},
 	onShow: function () {
 		setTimeout(() => {
 			const pages = getCurrentPages();

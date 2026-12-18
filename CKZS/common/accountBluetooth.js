@@ -1,3 +1,4 @@
+import { LEGACY_BLUETOOTH_KEY, getGuestDevices } from './bluetoothStorage.js';
 import http from './request.js';
 import { TOKEN_KEY } from './config.js';
 
@@ -16,27 +17,68 @@ export const fetchAccountDevices = async () => {
   return devices;
 };
 
-// 旧缓存只用于按 IMEI 补录，不能作为账号设备来源。
-export const backfillMacs = async (devices, isCurrent) => {
-  const saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES');
-  if (!Array.isArray(saved)) return;
-  const token = uni.getStorageSync(TOKEN_KEY);
-  for (const device of devices) {
-    if (!isCurrent()) return;
-    if (device.mac || !/^\d+$/.test(device.deviceCode)) continue;
-    const matches = saved.filter(item => item.mac && item.deviceCode === device.deviceCode);
-    if (matches.length !== 1 || !token || token !== uni.getStorageSync(TOKEN_KEY)) continue;
-    const item = matches[0];
+// 兼容此前已导入并标记过的历史记录。
+const importedKey = 'IMPORTED_BLUETOOTH_DEVICES_V1';
+let pendingImport = null;
+
+const importSavedDevices = async token => {
+  const saved = uni.getStorageSync(LEGACY_BLUETOOTH_KEY);
+  if (!Array.isArray(saved) || !saved.length) return false;
+  // 启动时若复制失败，这里先重试，未能写入游客缓存时不消费原记录。
+  getGuestDevices();
+  const processed = uni.getStorageSync(importedKey) || {};
+  const macOf = item => String(item?.mac || '').trim().toUpperCase().replace(/[:-]/g, '');
+  const pending = new Map();
+  for (const item of saved) {
+    const mac = macOf(item);
+    if (!/^[A-F0-9]{12}$/.test(mac) || /^(0{12}|F{12})$/.test(mac) || processed[mac]) continue;
+    if (!pending.has(mac) || !pending.get(mac).deviceCode) pending.set(mac, item);
+  }
+  const persist = () => {
+    if (pending.size) uni.setStorageSync(LEGACY_BLUETOOTH_KEY, Array.from(pending.values()));
+    else uni.removeStorageSync(LEGACY_BLUETOOTH_KEY);
+  };
+  if (pending.size !== saved.length) persist();
+  if (uni.getStorageSync(importedKey)) uni.removeStorageSync(importedKey);
+  let changed = false;
+  for (const [mac, item] of pending) {
+    if (token !== uni.getStorageSync(TOKEN_KEY)) return false;
+    const imei = String(item.deviceCode || '').trim();
+    const hasImei = /^\d+$/.test(imei) && !/^0+$/.test(imei);
+    const deviceName = String(item.initialName || item.name || '').trim() || '未知设备';
     try {
-      const result = await http.post('/api/users/bindDevice', {
-        deviceCode: device.deviceCode,
-        deviceName: device.deviceName || item.initialName || item.name,
-        mac: item.mac,
-        backfillOnly: true,
+      await http.post('/api/users/bindDevice', {
+        mac,
+        deviceName,
+        remarkName: String(item.remarkName || '').trim() || deviceName,
+        ...(hasImei ? { deviceCode: imei } : { deviceType: 'bluetooth' }),
       });
-      device.mac = result.mac;
-    } catch {
-      // 单台补录失败时保留待补录状态，仍可通过添加页面重新连接。
+      changed = true;
+    } catch (error) {
+      // 仅跳过明确的归属冲突，网络错误、并发冲突等保留待重试。
+      if (String(error) !== 'HTTP 409: 设备已被其他用户绑定') continue;
     }
+    pending.delete(mac);
+    persist();
+  }
+  return changed && token === uni.getStorageSync(TOKEN_KEY);
+};
+
+export const importCachedBluetoothDevices = async () => {
+  const token = uni.getStorageSync(TOKEN_KEY);
+  if (!token) return false;
+  // 切换账号时等上一笔请求落盘，防止旧队列覆盖新进度。
+  if (pendingImport) {
+    if (pendingImport.token === token) return pendingImport.task;
+    await pendingImport.task;
+    if (token !== uni.getStorageSync(TOKEN_KEY)) return false;
+    return importCachedBluetoothDevices();
+  }
+  const task = importSavedDevices(token);
+  pendingImport = { token, task };
+  try {
+    return await task;
+  } finally {
+    if (pendingImport?.task === task) pendingImport = null;
   }
 };

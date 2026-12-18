@@ -6,6 +6,8 @@ const router = Router();
 
 router.use(auth);
 router.get('/', DeviceGroupController.list);
-router.post('/', DeviceGroupController.create);
+router.post('/', DeviceGroupController.save);
+router.put('/:id', DeviceGroupController.save);
+router.delete('/:id', DeviceGroupController.remove);
 
 export default router;

@@ -202,6 +202,7 @@
 </template>
 
 <script setup>
+import { getGuestDevices, saveGuestDevices } from '@/common/bluetoothStorage.js';
 import { ref, onMounted, onUnmounted } from 'vue';
 import { onLoad, onHide, onShow, onBackPress } from '@dcloudio/uni-app';
 import http from '@/common/request.js';
@@ -513,12 +514,12 @@ const setDeviceData = (cmd) => {
 const handleRemarkNameBlur = async () => {
     const newRemarkName = remarkName.value.trim() || (account.value ? initialName.value : '');
     if (account.value && !deviceCode.value) return uni.showToast({ title: '设备尚未绑定', icon: 'none' });
-    const saved = account.value ? [] : uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
+    const saved = account.value ? [] : getGuestDevices();
     const index = saved.findIndex(d => d.mac === deviceMac.value);
     if (index !== -1) {
         saved[index].remarkName = newRemarkName;
         saved[index].initialName = saved[index].initialName || initialName.value;
-        uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
+        saveGuestDevices(saved);
     }
     if (account.value) {
         try {
@@ -569,9 +570,9 @@ const confirmDelete = () => {
                     }
                 } catch (e) { }
                 if (account.value) return uni.reLaunch({ url: '/pages/home/index?tab=bluetooth' });
-                const saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
+                const saved = getGuestDevices();
                 const newList = saved.filter(d => d.mac !== deviceMac.value);
-                uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', newList);
+                saveGuestDevices(newList);
                 uni.showToast({ title: '已移除' });
                 setTimeout(() => uni.reLaunch({ url: '/pages/index/index' }), 1000);
             }
