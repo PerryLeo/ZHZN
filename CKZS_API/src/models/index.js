@@ -59,7 +59,16 @@ export const syncDB = async () => {
       comment: '用户备注名称（可修改）',
     });
   }
+  if (!deviceColumns.mac) {
+    await queryInterface.addColumn('devices', 'mac', {
+      type: DataTypes.STRING(17),
+      allowNull: true,
+    });
+  }
   const deviceIndexes = await queryInterface.showIndex('devices');
+  if (!deviceIndexes.some(index => index.unique && index.fields.length === 1 && index.fields[0].attribute === 'mac')) {
+    await queryInterface.addIndex('devices', ['mac'], { name: 'uniq_devices_mac', unique: true });
+  }
   if (deviceIndexes.some(index => index.name === 'uniq_devices_initial_name')) {
     await queryInterface.removeIndex('devices', 'uniq_devices_initial_name').catch(error => {
       if (error.original?.code !== 'ER_CANT_DROP_FIELD_OR_KEY') throw error;

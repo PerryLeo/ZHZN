@@ -15,6 +15,11 @@ export const initDeviceModel = (sequelize) => {
       unique: true,
       comment: '设备唯一编码 (SN/IMEI等)',
     },
+    mac: {
+      type: DataTypes.STRING(17),
+      allowNull: true,
+      unique: 'uniq_devices_mac',
+    },
     deviceName: {
       type: DataTypes.STRING(100),
       allowNull: true,

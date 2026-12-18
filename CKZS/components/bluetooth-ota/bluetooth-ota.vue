@@ -168,7 +168,7 @@ const startUpgrade = async () => {
         // 下载结束后再启动独占读流，所有升级帧通过现有 SPP Socket 发送。
         if (getBluetoothOtaSocket() !== socket) throw new Error('蓝牙连接已变化，请重新开始升级');
         current.transport = createBluetoothOtaTransport(socket);
-        await transferBluetoothFirmware({ firmware, transport: current.transport, checkActive, onProgress: state => {
+        await transferBluetoothFirmware({ firmware, currentVersion: props.currentVersion, transport: current.transport, checkActive, onProgress: state => {
             stage.value = state.stage;
             progress.value = state.progress;
             message.value = state.message;

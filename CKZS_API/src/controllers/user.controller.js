@@ -1,3 +1,4 @@
+import { networkDevices, normalizeMac } from '../utils/bluetooth.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Op } from 'sequelize';
@@ -99,11 +100,16 @@ export const UserController = {
   async bindDevice(req, res) {
     let transaction = null;
     try {
-      const deviceCode = String(req.body.deviceCode || '').trim();
+      const mac = normalizeMac(req.body.mac);
+      const bluetooth = req.body.deviceType === 'bluetooth';
+      const backfill = req.body.backfillOnly === true;
+      if ((bluetooth || backfill || req.body.mac != null) && !mac) return fail(res, '蓝牙地址无效');
+      if (bluetooth && (req.body.deviceCode || backfill)) return fail(res, '设备类型与编码不匹配');
+      const deviceCode = bluetooth ? 'BT-' + mac.replace(/:/g, '') : String(req.body.deviceCode || '').trim();
       // initialName 兼容旧版 App。
       const deviceName = String(req.body.deviceName || req.body.initialName || '').trim();
       if (!deviceCode) return fail(res, '缺少必填参数: deviceCode');
-      if (!/^\d+$/.test(deviceCode)) return fail(res, '未获取到有效 IMEI，无法绑定设备');
+      if (!bluetooth && (!/^\d+$/.test(deviceCode) || /^0+$/.test(deviceCode))) return fail(res, '未获取到有效 IMEI，无法绑定设备');
       if (!deviceName) return fail(res, '缺少必填参数: deviceName');
       if (deviceCode.length > 100 || deviceName.length > 100) return fail(res, '设备编码和名称长度不能超过 100 个字符');
 
@@ -114,28 +120,24 @@ export const UserController = {
         lock: transaction.LOCK.UPDATE,
       });
 
-      if (!device) {
-        try {
-          device = await Device.create({
-            deviceCode,
-            deviceName,
-            remarkName: deviceName,
-            deviceType: 'dtu',
-            status: 0,
-            online: 0,
-          }, { transaction });
-        } catch (error) {
-          // 并发登记同一编码时，重新读取记录后继续检查账号归属。
-          if (error.name !== 'SequelizeUniqueConstraintError') throw error;
+      if (backfill && (!device || device.status !== 1 || device.userId !== req.user.id || device.deviceType === 'bluetooth')) {
+        await transaction.rollback();
+        return fail(res, '只能补录本人已绑定的 4G 设备', 403);
+      }
+      if (mac) {
+        const linked = await Device.findOne({ where: { mac }, transaction, lock: transaction.LOCK.UPDATE });
+        if ((linked && linked.deviceCode !== deviceCode) || (device?.mac && device.mac !== mac)) {
           await transaction.rollback();
-          transaction = await sequelize.transaction();
-          device = await Device.findOne({
-            where: { deviceCode },
-            transaction,
-            lock: transaction.LOCK.UPDATE,
-          });
-          if (!device) throw error;
+          return fail(res, '蓝牙地址与已登记设备不一致', 409);
         }
+      }
+      if (!device) {
+        device = await Device.create({
+          deviceCode, deviceName, mac,
+          remarkName: deviceName,
+          deviceType: bluetooth ? 'bluetooth' : 'dtu',
+          status: 0, online: 0,
+        }, { transaction });
       }
 
       // 已被别人绑定（userId 非空且不是当前用户）
@@ -143,15 +145,12 @@ export const UserController = {
         await transaction.rollback();
         return fail(res, '设备已被其他用户绑定', 409);
       }
-      // 已被当前用户绑定（幂等）
+      if (mac && !device.mac) device.mac = mac;
+      if (!device.deviceName) device.deviceName = deviceName;
+      if (!device.remarkName) device.remarkName = device.deviceName;
       if (device.userId === req.user.id) {
-        if (!device.remarkName) {
-          device.remarkName = deviceName;
-          await device.save({ transaction });
-          await transaction.commit();
-        } else {
-          await transaction.rollback();
-        }
+        await device.save({ transaction });
+        await transaction.commit();
         return success(res, device, '设备已绑定到当前用户');
       }
 
@@ -159,7 +158,7 @@ export const UserController = {
       device.userId = req.user.id;
       device.status = 1;
       device.online = 0;
-      device.remarkName = device.remarkName || deviceName;
+      device.remarkName = device.deviceName;
       device.bindAt = new Date();
       await device.save({ transaction });
       await transaction.commit();
@@ -167,6 +166,7 @@ export const UserController = {
       return success(res, device, '设备绑定成功');
     } catch (err) {
       if (transaction && !transaction.finished) await transaction.rollback();
+      if (err.name === 'SequelizeUniqueConstraintError') return fail(res, '设备信息已变更，请刷新重试', 409);
       return fail(res, err.message || '绑定失败');
     }
   },
@@ -174,7 +174,7 @@ export const UserController = {
   // ==================== 我的设备列表 ====================
   async myDeviceSummary(req, res) {
     try {
-      const where = { userId: req.user.id, status: 1 };
+      const where = { userId: req.user.id, status: 1, ...networkDevices };
       const [total, online] = await Promise.all([
         Device.count({ where }),
         Device.count({ where: { ...where, online: 1 } }),
@@ -196,6 +196,7 @@ export const UserController = {
       const pageSize = Math.min(Math.max(Number.parseInt(req.query.pageSize, 10) || 10, 1), 100);
       const groupId = Number.parseInt(req.query.groupId, 10);
       const where = { userId: req.user.id, status: 1 };
+      if (req.query.view !== 'bluetooth') Object.assign(where, networkDevices);
 
       if (Number.isInteger(groupId) && groupId > 0) {
         const group = await DeviceGroup.findOne({
@@ -241,7 +242,7 @@ export const UserController = {
       });
       if (!device) return fail(res, '设备不存在或不属于当前用户', 404);
 
-      device.remarkName = name || null;
+      device.remarkName = name || device.deviceName;
       await device.save();
 
       return success(res, device, '设备备注名称修改成功');

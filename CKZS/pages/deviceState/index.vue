@@ -187,6 +187,7 @@ const state = reactive({
     translateLoading: false,
     mac: '',
     deviceCode: '',
+    account: false,
     initialName: '',
     remarkName: '',
     timeSlots: [],
@@ -201,9 +202,14 @@ let readInterval = null;
 let initialTimer = null;
 let clockTimer = null;
 let queryTimer = null;
-let bindingDeviceCode = '';
+let binding = false;
+let bluetoothTimer = null;
+let prompted = false;
+let imeiReceived = false;
 
 onLoad((options) => {
+    state.account = options.account === '1';
+    if (state.account && options.deviceCode) state.deviceCode = decodeURIComponent(options.deviceCode);
     if (options.name) pageTitle.value = decodeURIComponent(options.name);
     if (options.mac) state.mac = options.mac;
     state.initialName = options.initialName ? decodeURIComponent(options.initialName) : pageTitle.value;
@@ -219,6 +225,7 @@ const formatRealtimeValue = (value) => value === null || value === undefined ? '
 
 onMounted(() => {
     uni.$on('UPDATE_DEVICE_NAME', (newName) => {
+        state.remarkName = newName;
         pageTitle.value = newName;
     });
 });
@@ -294,48 +301,54 @@ const sendInitCommand = () => {
     return false;
 };
 
-const bindDevice = async () => {
-    if (!/^\d+$/.test(state.deviceCode) || !state.initialName || bindingDeviceCode === state.deviceCode) return;
-    if (!uni.getStorageSync(TOKEN_KEY)) return;
-    bindingDeviceCode = state.deviceCode;
-    console.info('[设备绑定] 开始绑定', {
-        deviceCode: state.deviceCode,
-        deviceName: state.initialName,
-    });
+const bindDevice = async (imei = '') => {
+    if (!state.account || binding || state.deviceCode || !uni.getStorageSync(TOKEN_KEY)) return;
+    binding = true;
     try {
         const device = await http.post('/api/users/bindDevice', {
-            deviceCode: state.deviceCode,
+            ...(imei ? { deviceCode: imei } : { deviceType: 'bluetooth' }),
             deviceName: state.initialName,
+            mac: state.mac,
         });
-        state.remarkName = device?.remarkName || state.initialName;
+        state.deviceCode = device.deviceCode;
+        state.initialName = device.deviceName || state.initialName;
+        state.remarkName = device.remarkName || state.initialName;
         pageTitle.value = state.remarkName;
-        console.info('[设备绑定] 绑定成功', {
-            deviceCode: state.deviceCode,
-            userId: device?.userId,
-            status: device?.status,
-        });
-        const savedDevices = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
-        const savedDevice = savedDevices.find(item => item.mac === state.mac);
-        if (savedDevice) {
-            savedDevice.initialName = state.initialName;
-            savedDevice.deviceCode = state.deviceCode;
-            savedDevice.remarkName = state.remarkName;
-            uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', savedDevices);
-        }
     } catch (error) {
-        bindingDeviceCode = '';
-        console.error('[设备绑定] 绑定失败', {
-            deviceCode: state.deviceCode,
-            deviceName: state.initialName,
-            error,
-        });
         const message = (typeof error === 'string' ? error : error?.message || '').replace(/^HTTP \d+:\s*/, '');
-        uni.showToast({
-            title: message && !message.startsWith('设备身份校验失败') ? message : '设备绑定失败',
-            icon: 'none',
-            duration: 2000,
-        });
+        uni.showToast({ title: message || '设备绑定失败', icon: 'none' });
+    } finally {
+        binding = false;
     }
+};
+
+// 老固件可能分行返回状态和 IMEI，等待两轮查询的时间再确认。
+const checkDeviceIdentity = (text, hasStatus) => {
+    if (!state.account || state.deviceCode || binding) return;
+    const field = text.match(/(?:^|\|)DTU_IMEI:\s*([^|]*)/i);
+    const imei = field?.[1].trim();
+    if (imei && /^\d+$/.test(imei) && !/^0+$/.test(imei)) {
+        clearTimeout(bluetoothTimer);
+        bluetoothTimer = null;
+        imeiReceived = true;
+        prompted = true;
+        bindDevice(imei);
+        return;
+    }
+    if (imeiReceived || prompted || bluetoothTimer || !(field || hasStatus || /(?:^|\|)Ver:|\$[0-9a-z]=/i.test(text))) return;
+    bluetoothTimer = setTimeout(() => {
+        bluetoothTimer = null;
+        if (!connected.value || state.deviceCode || binding) return;
+        prompted = true;
+        uni.showModal({
+            title: '未读取到 4G 模块 IMEI',
+            content: '确认这台设备没有 4G 模块吗？如有 4G 模块，请取消并刷新重试。',
+            confirmText: '纯蓝牙绑定',
+            success: res => {
+                if (res.confirm && !imeiReceived && connected.value && !state.deviceCode && !binding) bindDevice();
+            },
+        });
+    }, 6000);
 };
 
 const finishQuery = () => {
@@ -358,6 +371,7 @@ const requestDeviceData = (manual = false) => {
     }
     if (!sendInitCommand()) return;
     if (manual) {
+        prompted = false;
         isRefreshing.value = true;
         uni.showLoading({ title: '正在刷新...', mask: true });
     }
@@ -382,6 +396,8 @@ const finishControl = () => {
 };
 
 const stopListening = () => {
+    clearTimeout(bluetoothTimer);
+    bluetoothTimer = null;
     connected.value = false;
     finishControl();
     clearTimeout(initialTimer);
@@ -496,16 +512,7 @@ const parseLine = (line) => {
     const versionMatch = text.match(/(?:^|[|\r\n])Ver:\s*([^|\r\n]+)/i);
     if (versionMatch) state.version = versionMatch[1].trim();
 
-    const imeiMatch = text.match(/(?:^|\|)DTU_IMEI:\s*([^|]*)/i);
-    if (imeiMatch) {
-        const imei = imeiMatch[1].trim();
-        if (!/^\d+$/.test(imei)) {
-            state.deviceCode = '';
-        } else {
-            state.deviceCode = imei;
-            bindDevice();
-        }
-    }
+    checkDeviceIdentity(text, !!statusMatch);
 
     const modeMap = { 0: '自动', 1: '手动', 2: '撒药' };
     const valuePattern = /\$([0-46-9ad-gjk])=(-?\d+(?:\.\d+)?)/g;

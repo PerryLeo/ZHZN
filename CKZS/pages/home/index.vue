@@ -186,6 +186,7 @@
               <view class="device-checking-spinner"></view>
               <text>正在搜索附近设备</text>
             </view>
+            <text v-else-if="bluetoothLoading" class="section-count">正在获取绑定设备</text>
             <text v-else class="section-count">可连接 {{ connectableCount }} 台</text>
             <text class="section-count" v-if="devices.length > 0">共 {{ devices.length }} 台</text>
           </view>
@@ -193,7 +194,7 @@
           <uni-swipe-action>
             <uni-swipe-action-item
               v-for="item in sortedBluetoothDevices"
-              :key="item.mac"
+              :key="item.deviceCode"
               :right-options="swipeOptions"
               :show="item.show"
               @change="item.show = $event"
@@ -210,7 +211,7 @@
                       <text class="abnormal-tag" v-if="item.isAbnormal">异常</text>
                     </view>
                     <view class="info-bottom">
-                      <text class="d-id">MAC: {{ item.mac }}</text>
+                      <text class="d-id">{{ item.mac ? 'MAC: ' + item.mac : '请通过添加蓝牙设备补录 MAC' }}</text>
                     </view>
                   </view>
                   <view class="device-action" v-if="item.canConnect">
@@ -234,7 +235,7 @@
           </uni-swipe-action>
         </view>
 
-        <view class="empty-tip" v-if="activeTab === 'bluetooth' && devices.length === 0">
+        <view class="empty-tip" v-if="activeTab === 'bluetooth' && !bluetoothLoading && devices.length === 0">
           <text>暂无设备，点击下方按钮添加</text>
         </view>
       </view>
@@ -362,12 +363,16 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { onShow, onHide } from '@dcloudio/uni-app';
+import { onLoad, onShow, onHide } from '@dcloudio/uni-app';
 import { sortBluetoothDevices } from '@/common/bluetoothDeviceSort.js';
+import { fetchAccountDevices, backfillMacs } from '@/common/accountBluetooth.js';
 import http from '@/common/request.js';
 
 // ============ 已绑定设备 ============
 const activeTab = ref('bound');
+onLoad(options => {
+  if (options.tab === 'bluetooth') activeTab.value = 'bluetooth';
+});
 const scanning = ref(false);
 let pageVisible = false;
 const DEVICE_PAGE_SIZE = 10;
@@ -869,29 +874,17 @@ const getSignalColor = (level) => {
 
 const normalizeMac = (mac) => String(mac || '').replace(/[^0-9A-F]/gi, '').toUpperCase();
 
-const loadSavedDevices = () => {
-  const saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
-  let hasMigration = false;
-  devices.value = saved.map(d => {
-    if (!d.remarkName) {
-      d.remarkName = d.name || '未知设备';
-      hasMigration = true;
-    }
-    return {
-    name: d.name || '未知设备',
-    initialName: d.initialName || d.name || '未知设备',
-    remarkName: d.remarkName,
-    mac: d.mac,
-    addTime: d.addTime,
+const toBluetoothDevice = device => {
+  const name = device.deviceName || device.deviceCode;
+  return {
+    name, initialName: name, deviceCode: device.deviceCode,
+    remarkName: device.remarkName || name,
+    mac: device.mac,
     canConnect: false,
-    isAbnormal: (d.name || "").startsWith('HF-SPP') || (d.name || "").startsWith('JDY'),
-    rssi: 0,
-    signalLevel: 0,
-    signalColor: '#E0E0E0',
+    isAbnormal: name.startsWith('HF-SPP') || name.startsWith('JDY'),
+    rssi: 0, signalLevel: 0, signalColor: '#E0E0E0',
     show: 'none'
-    };
-  });
-  if (hasMigration) uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
+  };
 };
 
 const sortedBluetoothDevices = computed(() => sortBluetoothDevices(devices.value));
@@ -1008,10 +1001,25 @@ onMounted(() => {
   });
 });
 
-const refreshBluetooth = () => {
+const bluetoothLoading = ref(false);
+let bluetoothRequest = 0;
+const refreshBluetooth = async () => {
+  const request = ++bluetoothRequest;
+  bluetoothLoading.value = true;
   stopSilentScan();
-  loadSavedDevices();
-  startSilentScan();
+  devices.value = [];
+  try {
+    const list = await fetchAccountDevices();
+    if (request !== bluetoothRequest || !pageVisible || activeTab.value !== 'bluetooth') return;
+    await backfillMacs(list, () => request === bluetoothRequest && pageVisible && activeTab.value === 'bluetooth');
+    if (request !== bluetoothRequest || !pageVisible || activeTab.value !== 'bluetooth') return;
+    devices.value = list.map(toBluetoothDevice);
+    if (list.some(item => item.mac)) startSilentScan();
+  } catch {
+    if (request === bluetoothRequest && pageVisible) uni.showToast({ title: '蓝牙设备列表获取失败', icon: 'none' });
+  } finally {
+    if (request === bluetoothRequest) bluetoothLoading.value = false;
+  }
 };
 
 const switchTab = tab => {
@@ -1045,21 +1053,14 @@ onUnmounted(() => {
 // ============ 滑动操作 ============
 const swipeOptions = ref([
   { text: '编辑', style: { backgroundColor: '#FF8C00' } },
-  { text: '删除', style: { backgroundColor: '#FF4D4F' } }
+  { text: '解绑', style: { backgroundColor: '#FF4D4F' } }
 ]);
 
 const onSwipeClick = (e, item) => {
   if (e.index === 1) {
-    uni.showModal({
-      title: '确认删除', content: `确定要删除 "${item.name}" 吗？`, confirmColor: '#FF4D4F',
-      success: res => {
-        if (res.confirm) {
-          devices.value = devices.value.filter(d => d.mac !== item.mac);
-          uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', devices.value.map(({ name, initialName, remarkName, deviceCode, mac, addTime }) => ({ name, initialName, remarkName, deviceCode, mac, addTime })));
-          uni.showToast({ title: '已删除', icon: 'success' });
-        } else { item.show = 'none'; }
-      }
-    });
+    item.show = 'none';
+    selectedUnbindDevice.value = item;
+    confirmUnbindDevice();
   } else if (e.index === 0) {
     editingItem.value = item; editDeviceName.value = item.remarkName || ''; editModalVisible.value = true; item.show = 'none';
   }
@@ -1068,28 +1069,22 @@ const onSwipeClick = (e, item) => {
 const closeEditModal = () => { editModalVisible.value = false; devices.value.forEach(d => d.show = 'none'); };
 
 const confirmEdit = async () => {
-  const newName = editDeviceName.value.trim();
-  const match = devices.value.find(d => d.mac === editingItem.value.mac);
-  const previousRemarkName = match?.remarkName || '';
-  if (match) match.remarkName = newName;
-  const saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
-  const sItem = saved.find(d => d.mac === editingItem.value.mac);
-  if (sItem) { sItem.remarkName = newName; sItem.initialName = sItem.initialName || sItem.name; }
-  if (sItem?.deviceCode && uni.getStorageSync('AUTH_TOKEN')) {
-    try {
-      await http.post('/api/users/updateDeviceRemark', { deviceCode: sItem.deviceCode, remarkName: newName });
-    } catch (error) {
-      if (match) match.remarkName = previousRemarkName;
-      uni.showToast({ title: typeof error === 'string' ? error : '备注名称保存失败', icon: 'none' });
-      return;
-    }
+  const item = editingItem.value;
+  const newName = editDeviceName.value.trim() || item.initialName;
+  try {
+    await http.post('/api/users/updateDeviceRemark', { deviceCode: item.deviceCode, remarkName: newName });
+    item.remarkName = newName;
+    handleBoundDeviceNameUpdated({ deviceCode: item.deviceCode, remarkName: newName });
+  } catch (error) {
+    uni.showToast({ title: typeof error === 'string' ? error : '备注名称保存失败', icon: 'none' });
+    return;
   }
-  uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
   uni.showToast({ title: '备注名称已保存', icon: 'success' });
   closeEditModal();
 };
 
 const toDeviceDetail = item => {
+  if (!item.mac) return addDevice();
   if (!item.canConnect) return uni.showToast({ title: '设备不可连', icon: 'none' });
   if (isConnecting) return;
   isConnecting = true;
@@ -1109,7 +1104,7 @@ const toDeviceDetail = item => {
       socket.connect();
       if (!socket.isConnected()) throw new Error('Socket 未连接');
       getApp().globalData.sppSocket = socket;
-      uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(item.remarkName || '未知设备')}&initialName=${encodeURIComponent(item.initialName || item.name)}&remarkName=${encodeURIComponent(item.remarkName || '')}&mac=${item.mac}` });
+      uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(item.remarkName || '未知设备')}&initialName=${encodeURIComponent(item.initialName || item.name)}&remarkName=${encodeURIComponent(item.remarkName || '')}&account=1&deviceCode=${encodeURIComponent(item.deviceCode)}&mac=${item.mac}` });
     } catch (e) {
       console.error('[蓝牙连接失败]', e);
       try { socket?.close(); } catch (closeError) { }
@@ -1123,7 +1118,7 @@ const toDeviceDetail = item => {
 
 const goMine = () => { uni.navigateTo({ url: '/pages/mine/index' }); };
 
-const addDevice = () => { stopSilentScan(); uni.navigateTo({ url: '/pages/index/bluetooth' }); };
+const addDevice = () => { stopSilentScan(); uni.navigateTo({ url: '/pages/index/bluetooth?account=1' }); };
 
 const handleManualRefresh = async () => {
   if (activeTab.value === 'bluetooth') return refreshBluetooth();
@@ -1238,6 +1233,7 @@ const unbindSelectedDevice = async () => {
     uni.showToast({ title: typeof error === 'string' ? error : '解绑失败', icon: 'none' });
     return;
   }
+  devices.value = devices.value.filter(device => device.deviceCode !== deviceCode);
   boundDevices.value = boundDevices.value.filter(device => device.deviceCode !== deviceCode);
   boundPage.value = 1;
   const results = await Promise.allSettled([

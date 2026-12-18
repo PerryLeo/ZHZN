@@ -120,6 +120,10 @@ const respondToFrame = (otaHandlers, deviceCode, payload) => {
   const handler = otaHandlers.get(deviceCode);
   if (!handler) return;
   const text = payload.toString('ascii');
+  if (text === '$#\n') {
+    handler(Buffer.from('Time:12:00|Ver:20261126-V3\n'));
+    return;
+  }
   if (text === '$F\n') {
     queueMicrotask(() => handler(Buffer.from('Ok\n'), { topic: `test/up/${deviceCode}` }));
     return;
@@ -229,3 +233,32 @@ test('pauseBatch lets in-flight devices finish without starting queued ones unti
   assert.equal(batches.get(batch.id).successCount, 3);
   assert.deepEqual(startedDevices.sort(), ['DEV101', 'DEV102', 'DEV103']);
 });
+
+for (const target of ['V1', 'V2', 'V3']) {
+  test(`all versions enter OTA with device-specific handshake for ${target}`, async t => {
+    const codes = ['V1', 'V2', 'V3', 'V10'];
+    const { tasks, otaHandlers, batches } = setupBatchMocks(t, codes);
+    const file = target + '.pkg';
+    await fs.writeFile(path.join(temporaryDirectory, file), 'Ver:20261201-' + target);
+    const entered = [];
+    const began = [];
+    t.mock.method(mqttService, 'publishBinary', async (code, payload) => {
+      const handler = otaHandlers.get(code);
+      if (payload.toString() === '$#\n') {
+        handler(Buffer.from('Time:12:00|Ver:20260101-' + code + '\r\n'));
+        return;
+      }
+      if (payload.toString() === '$F\n') entered.push(code);
+      if (payload[2] === 1) began.push(code);
+      respondToFrame(otaHandlers, code, payload);
+    });
+    const batch = await otaService.createBatch({ scope: 'all', firmwareFile: file, operatorId: 1, operatorName: 'admin' });
+    await waitFor(() => entered.includes('V1') && began.includes('V2'));
+    assert.ok(!began.includes('V1'));
+    otaHandlers.get('V1')(Buffer.from('BTL:Ready'));
+    await waitFor(() => batches.get(batch.id)?.status === 'success');
+    assert.deepEqual(entered.sort(), [...codes].sort());
+    assert.deepEqual(began.sort(), [...codes].sort());
+    for (const task of tasks.values()) assert.equal(task.status, 'success');
+  });
+}

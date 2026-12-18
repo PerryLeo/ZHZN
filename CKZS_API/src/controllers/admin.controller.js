@@ -1,3 +1,4 @@
+import { networkDevices } from '../utils/bluetooth.js';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
 import { Device, User, DeviceGroup, DeviceGroupMember } from '../models/index.js';
@@ -15,15 +16,17 @@ export const AdminController = {
     try {
       const [userTotal, deviceTotal, boundTotal, onlineTotal, recentDevices, typeGroups] = await Promise.all([
         User.count(),
-        Device.count(),
-        Device.count({ where: { status: 1 } }),
-        Device.count({ where: { online: 1 } }),
+        Device.count({ where: { ...networkDevices } }),
+        Device.count({ where: { ...networkDevices, status: 1 } }),
+        Device.count({ where: { ...networkDevices, online: 1 } }),
         Device.findAll({
+          where: { ...networkDevices },
           limit: 6,
           order: [['updatedAt', 'DESC']],
           include: [{ model: User, as: 'owner', attributes: ['id', 'username'] }],
         }),
         Device.findAll({
+          where: { ...networkDevices },
           attributes: [
             'deviceType',
             [Device.sequelize.fn('COUNT', Device.sequelize.col('id')), 'count'],
@@ -76,7 +79,7 @@ export const AdminController = {
           'userId',
           [Device.sequelize.fn('COUNT', Device.sequelize.col('id')), 'count'],
         ],
-        where: { userId: { [Op.in]: userIds } },
+        where: { ...networkDevices, userId: { [Op.in]: userIds } },
         group: ['userId'],
         raw: true,
       }) : [];
@@ -100,7 +103,7 @@ export const AdminController = {
       if (!user) return fail(res, '用户不存在', 404);
 
       const devices = await Device.findAll({
-        where: { userId: user.id },
+        where: { ...networkDevices, userId: user.id },
         order: [['bindAt', 'DESC'], ['id', 'DESC']],
       });
       return success(res, { user, devices });
@@ -113,7 +116,7 @@ export const AdminController = {
     try {
       const { page, pageSize, offset } = getPagination(req.query);
       const keyword = String(req.query.keyword || '').trim();
-      const where = {};
+      const where = { ...networkDevices };
       const userId = Number(req.query.userId);
 
       if (req.query.groupId) {
@@ -146,7 +149,6 @@ export const AdminController = {
       if (req.query.online !== undefined && req.query.online !== '') {
         where.online = Number(req.query.online) === 1 ? 1 : 0;
       }
-      if (req.query.deviceType) where.deviceType = req.query.deviceType;
       if (req.query.userId) where.userId = userId;
 
       const sortBy = String(req.query.sortBy || '').trim();
@@ -165,7 +167,7 @@ export const AdminController = {
           return paginate(res, { list: [], total, page, pageSize });
         }
         const rows = await Device.findAll({
-          where: { id: { [Op.in]: pageIds } },
+          where: { ...networkDevices, id: { [Op.in]: pageIds } },
           include: [{ model: User, as: 'owner', attributes: ['id', 'username'] }],
         });
         const rowMap = new Map(rows.map(row => [row.id, row]));

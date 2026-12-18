@@ -153,7 +153,7 @@
 
                 <view class="settings-group danger-zone">
                     <view class="setting-item center" @click="confirmDelete">
-                        <text class="label delete">删除设备</text>
+                        <text class="label delete">{{ account ? '解绑设备' : '删除设备' }}</text>
                     </view>
                 </view>
                 <view class="bottom-placeholder"></view>
@@ -205,7 +205,6 @@
 import { ref, onMounted, onUnmounted } from 'vue';
 import { onLoad, onHide, onShow, onBackPress } from '@dcloudio/uni-app';
 import http from '@/common/request.js';
-import { TOKEN_KEY } from '@/common/config.js';
 import BluetoothOta from '@/components/bluetooth-ota/bluetooth-ota.vue';
 import { checkAndOpenAppUpdate, getInstalledApp } from '@/common/appUpdate.js';
 import { formatDefogTime, encodeDefogTime } from '@/common/defogTime.js';
@@ -233,6 +232,7 @@ const translationWaitTime = ref(0);
 const version = ref('');
 const appVersion = ref('');
 const deviceMac = ref('');
+const account = ref(false);
 const deviceCode = ref('');
 const customCmd = ref('');
 
@@ -266,6 +266,7 @@ onLoad((options) => {
             translationWaitTime.value = data.translationWaitTime ?? 0;
             version.value = data.version;
             deviceMac.value = data.mac || '';
+            account.value = !!data.account;
             deviceCode.value = data.deviceCode || '';
         } catch (e) {
             console.error('Data error:', e);
@@ -325,7 +326,7 @@ const handleOtaCompleted = () => {
     }
     app.globalData.sppSocket = null;
     const pages = getCurrentPages();
-    const fallbackUrl = uni.getStorageSync(TOKEN_KEY) ? '/pages/home/index' : '/pages/index/index';
+    const fallbackUrl = account.value ? '/pages/home/index' : '/pages/index/index';
     const returnToList = () => uni.reLaunch({ url: fallbackUrl });
     for (let index = pages.length - 2; index >= 0; index--) {
         if (['pages/home/index', 'pages/index/index'].includes(pages[index].route)) {
@@ -510,15 +511,16 @@ const setDeviceData = (cmd) => {
 };
 
 const handleRemarkNameBlur = async () => {
-    const newRemarkName = remarkName.value.trim();
-    const saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
+    const newRemarkName = remarkName.value.trim() || (account.value ? initialName.value : '');
+    if (account.value && !deviceCode.value) return uni.showToast({ title: '设备尚未绑定', icon: 'none' });
+    const saved = account.value ? [] : uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
     const index = saved.findIndex(d => d.mac === deviceMac.value);
     if (index !== -1) {
         saved[index].remarkName = newRemarkName;
         saved[index].initialName = saved[index].initialName || initialName.value;
         uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
     }
-    if (deviceCode.value && uni.getStorageSync(TOKEN_KEY)) {
+    if (account.value) {
         try {
             await http.post('/api/users/updateDeviceRemark', {
                 deviceCode: deviceCode.value,
@@ -529,6 +531,7 @@ const handleRemarkNameBlur = async () => {
             return;
         }
     }
+    remarkName.value = newRemarkName;
     uni.$emit('UPDATE_DEVICE_NAME', newRemarkName);
     uni.showToast({ title: '备注名称已保存', icon: 'none' });
 };
@@ -545,10 +548,18 @@ const selectMode = (index) => {
 const confirmDelete = () => {
     uni.showModal({
         title: '警告',
-        content: '确定要删除此设备吗？',
+        content: account.value ? '确定要从当前账号解绑此设备吗？' : '确定要删除此设备吗？',
         confirmColor: '#FF4D4F',
-        success: (res) => {
+        success: async (res) => {
             if (res.confirm) {
+                if (account.value) {
+                    if (!deviceCode.value) return uni.showToast({ title: '设备尚未绑定', icon: 'none' });
+                    try {
+                        await http.post('/api/users/unbindDevice', { deviceCode: deviceCode.value });
+                    } catch {
+                        return uni.showToast({ title: '解绑失败', icon: 'none' });
+                    }
+                }
                 try {
                     const app = getApp();
                     const socket = app.globalData?.sppSocket;
@@ -557,6 +568,7 @@ const confirmDelete = () => {
                         app.globalData.sppSocket = null;
                     }
                 } catch (e) { }
+                if (account.value) return uni.reLaunch({ url: '/pages/home/index?tab=bluetooth' });
                 const saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
                 const newList = saved.filter(d => d.mac !== deviceMac.value);
                 uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', newList);

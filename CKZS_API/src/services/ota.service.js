@@ -296,12 +296,13 @@ const createLineReceiver = () => {
 const sendAndWait = async (deviceCode, payload, receiver, matcher, timeoutMs) => {
   const responsePromise = receiver.waitForLine(matcher, timeoutMs);
   try {
-    await mqttService.publishBinary(deviceCode, payload);
+    const publish = Promise.resolve().then(() => mqttService.publishBinary(deviceCode, payload));
+    const [response] = await Promise.all([responsePromise, publish]);
+    return response;
   } catch (error) {
     receiver.rejectWaiter(error);
     throw error;
   }
-  return responsePromise;
 };
 
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -343,16 +344,28 @@ const executeTask = async (task, firmwarePath) => {
       throw new Error('固件文件内容已变化，请重新创建升级任务');
     }
 
-    await persistTask(task, { firmwareSha256, message: '正在进入升级模式' });
+    // 任务中的 firmwareVersion 是目标版本，进入升级模式前需逐台读取当前版本。
+    await persistTask(task, { firmwareSha256, message: '正在读取设备当前版本' });
+    const versionPattern = /(?:^|[|\r\n])Ver:[ \t]*([^|\s][^|\r\n]*)/i;
+    const report = await sendAndWait(
+      task.deviceCode,
+      Buffer.from('$#\n', 'ascii'),
+      receiver,
+      line => versionPattern.test(line),
+      10000
+    );
+    const currentVersion = report.match(versionPattern)[1].trim();
+    const isV1 = /V1$/i.test(currentVersion);
+
+    await persistTask(task, { message: isV1 ? '正在等待 V1 设备返回 BTL:Ready' : '正在进入升级模式' });
     await sendAndWait(
       task.deviceCode,
       Buffer.from('$F\n', 'ascii'),
       receiver,
-      line => line.toLowerCase().startsWith('ok'),
+      isV1 ? line => /^BTL:Ready$/m.test(line) : line => /^ok/i.test(line),
       5000
     );
-    console.info(`[OTA] task=${task.id} device=${task.deviceCode} received Ok for $F; waiting ${OTA_MODE_SETTLE_MS}ms before BEGIN`);
-    if (OTA_MODE_SETTLE_MS > 0) await delay(OTA_MODE_SETTLE_MS);
+    if (!isV1 && OTA_MODE_SETTLE_MS > 0) await delay(OTA_MODE_SETTLE_MS);
 
     const beginPayload = Buffer.alloc(6);
     beginPayload.writeUInt32LE(firmware.length, 0);

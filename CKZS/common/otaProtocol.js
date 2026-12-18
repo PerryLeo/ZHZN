@@ -53,14 +53,19 @@ export const decodeBase64 = value => {
 const commandBytes = command => Uint8Array.from(command.split('').map(char => char.charCodeAt(0)));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-export const transferBluetoothFirmware = async ({ firmware, transport, onProgress = () => {}, checkActive = () => {}, settle = delay }) => {
+export const transferBluetoothFirmware = async ({ firmware, transport, currentVersion, onProgress = () => {}, checkActive = () => {}, settle = delay }) => {
     const exchange = async (bytes, matcher, timeout) => {
         checkActive();
         return transport.exchange(bytes, matcher, timeout);
     };
     onProgress({ stage: 'starting', progress: 0, message: '正在进入设备升级模式' });
-    await exchange(commandBytes('$F\n'), line => /^ok/i.test(line), 5000);
-    await settle(500);
+    if (/V1$/i.test(String(currentVersion || '').trim())) {
+        // 老固件可能先回 Ok，保持同一次监听，直到引导程序就绪。
+        await exchange(commandBytes('$F\n'), line => line === 'BTL:Ready', 5000);
+    } else {
+        await exchange(commandBytes('$F\n'), line => /^ok/i.test(line), 5000);
+        await settle(500);
+    }
     const begin = new Uint8Array(6);
     const view = new DataView(begin.buffer);
     view.setUint32(0, firmware.length, true);

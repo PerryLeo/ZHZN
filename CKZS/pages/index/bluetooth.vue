@@ -82,6 +82,23 @@
 <script setup>
 import { onMounted, onUnmounted, reactive } from 'vue';
 
+import { onLoad, onShow } from '@dcloudio/uni-app';
+import { fetchAccountDevices } from '@/common/accountBluetooth.js';
+
+let account = false;
+let accountMacs = [];
+onLoad(options => { account = options.account === '1'; });
+onShow(async () => {
+    if (!account) return;
+    try {
+        const devices = await fetchAccountDevices();
+        accountMacs = devices.map(item => item.mac).filter(Boolean);
+        state.devices = state.devices.filter(item => !accountMacs.includes(item.mac));
+    } catch {
+        uni.showToast({ title: '已绑定设备获取失败', icon: 'none' });
+    }
+});
+
 const state = reactive({
     isScanning: false,
     devices: [],
@@ -176,7 +193,7 @@ const executeNativeDiscovery = () => {
     stopScan();
     state.isScanning = true;
     state.devices = [];
-    const saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
+    const saved = account ? [] : uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
     const savedMacs = Array.isArray(saved) ? saved.map(d => d.mac) : [];
     receiver = plus.android.implements('io.dcloud.android.content.BroadcastReceiver', {
         onReceive: function (context, intent) {
@@ -190,7 +207,7 @@ const executeNativeDiscovery = () => {
                 const signalLevel = getSignalLevel(rssi);
                 const signalColor = getSignalColor(signalLevel);
                 const isTarget = name && (name.startsWith('HF-SPP') || name.startsWith('LY-SPP') || name.startsWith('JDY'));
-                if (isTarget && !state.devices.find(d => d.mac === mac) && !savedMacs.includes(mac)) {
+                if (isTarget && !state.devices.find(d => d.mac === mac) && !(account ? accountMacs : savedMacs).includes(mac)) {
                     state.devices.push({
                         name, mac, rssi, signalLevel, signalColor,
                         isAbnormal: name.startsWith('HF-SPP') || name.startsWith('JDY')
@@ -239,14 +256,14 @@ const connectDevice = (device) => {
                 throw new Error('Socket 未连接');
             }
             getApp().globalData.sppSocket = socket;
-            let saved = uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
-            if (!saved.find(d => d.mac === device.mac)) {
+            const saved = account ? [] : uni.getStorageSync('SAVED_BLUETOOTH_DEVICES') || [];
+            if (!account && !saved.find(d => d.mac === device.mac)) {
                 saved.push({ name: device.name, initialName: device.name, remarkName: device.name, mac: device.mac, addTime: Date.now() });
                 uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
             }
             uni.showToast({ title: '连接成功', icon: 'success', duration: 2000 });
             setTimeout(() => {
-                uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(device.name)}&initialName=${encodeURIComponent(device.name)}&remarkName=${encodeURIComponent(device.name)}&mac=${device.mac}` });
+                uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(device.name)}&initialName=${encodeURIComponent(device.name)}&remarkName=${encodeURIComponent(device.name)}&account=${account ? 1 : 0}&mac=${device.mac}` });
             }, 2000);
         } catch (e) {
             console.error('[蓝牙连接失败]', e);

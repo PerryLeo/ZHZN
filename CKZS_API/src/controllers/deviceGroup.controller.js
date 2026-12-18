@@ -1,3 +1,4 @@
+import { networkDevices } from '../utils/bluetooth.js';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
 import { Device, DeviceGroup } from '../models/index.js';
@@ -7,7 +8,7 @@ const groupInclude = (userId) => ({
   model: Device,
   as: 'devices',
   attributes: ['id'],
-  where: { userId, status: 1 },
+  where: { userId, status: 1, ...networkDevices },
   required: false,
   through: { attributes: [] },
 });
@@ -78,6 +79,7 @@ export const DeviceGroupController = {
         where: {
           id: { [Op.in]: deviceIds },
           status: 1,
+          ...networkDevices,
           userId: req.user.id,
         },
         transaction,
