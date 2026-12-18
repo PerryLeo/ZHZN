@@ -30,7 +30,7 @@
 		<view class="device-list-scroll">
 			<view class="list-inner">
 				<uni-swipe-action>
-					<uni-swipe-action-item v-for="item in devices" :key="item.mac" :right-options="swipeOptions"
+					<uni-swipe-action-item v-for="item in sortedBluetoothDevices" :key="item.mac" :right-options="swipeOptions"
 						:show="item.show" @change="item.show = $event" @click="onSwipeClick($event, item)">
 						<view class="device-card-container">
 							<view class="device-card" @click="toDeviceDetail(item)">
@@ -104,6 +104,7 @@
 <script setup>
 import { ref, computed, onUnmounted } from 'vue';
 import { onShow, onHide } from '@dcloudio/uni-app';
+import { sortBluetoothDevices } from '@/common/bluetoothDeviceSort.js';
 
 const editModalVisible = ref(false);
 const editDeviceName = ref('');
@@ -179,6 +180,7 @@ const loadSavedDevices = () => {
 	if (hasMigration) uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
 };
 
+const sortedBluetoothDevices = computed(() => sortBluetoothDevices(devices.value));
 const connectableCount = computed(() => devices.value.filter(d => d.canConnect).length);
 const abnormalCount = computed(() => devices.value.filter(d => d.isAbnormal).length);
 

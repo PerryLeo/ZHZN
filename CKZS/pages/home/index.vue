@@ -28,18 +28,22 @@
       </view>
     </view>
 
-    <view class="main-scroll">
+    <view class="device-tabs" :class="{ 'bluetooth-active': activeTab === 'bluetooth' }">
+      <view class="device-tab" :class="{ active: activeTab === 'bound' }" @click="switchTab('bound')">
+        <view class="tab-signal"><view></view><view></view><view></view><view></view></view>
+        <text>4G设备</text>
+      </view>
+      <view class="device-tab" :class="{ active: activeTab === 'bluetooth' }" @click="switchTab('bluetooth')">
+        <text class="iconfont icon-lanya tab-bluetooth"></text>
+        <text>蓝牙设备</text>
+      </view>
+    </view>
+
+    <view class="main-scroll" :key="activeTab">
       <view class="scroll-inner">
         <!-- ====== 已绑定设备 ====== -->
-        <view class="section device-section">
-          <view class="section-header">
-            <view class="section-title-wrap">
-              <text class="section-title">我的设备</text>
-              <view class="device-checking-hint" v-if="isBoundStatusChecking">
-                <view class="device-checking-spinner"></view>
-                <text>正在检测设备状态</text>
-              </view>
-            </view>
+        <view v-if="activeTab === 'bound'" class="section device-section">
+          <view class="device-controls">
             <view class="section-actions">
               <view class="group-select" :class="{ open: groupDropdownVisible }" @click.stop="toggleGroupDropdown">
                 <text class="group-select-text">{{ selectedGroupName }}</text>
@@ -68,22 +72,28 @@
                   </view>
                 </view>
               </view>
+              <view class="device-checking-hint" v-if="isBoundStatusChecking">
+                <view class="device-checking-spinner"></view>
+                <text>检测中</text>
+              </view>
+              <text class="group-total" v-else-if="!boundLoading">{{ boundTotal }} 台</text>
               <view class="section-add-btn" @click.stop="openGroupModal">
                 <view class="section-add-icon"></view>
+                <text>新建分组</text>
               </view>
             </view>
-          </view>
-          <view class="group-dropdown-mask" v-if="groupDropdownVisible" @click="groupDropdownVisible = false"></view>
-          <text class="loading-text" v-if="boundLoading">加载中...</text>
-          <view class="batch-row" v-if="!boundLoading && filteredBoundDevices.length > 0">
-            <view class="batch-btn" :class="{ disabled: batchCommandLoading }" @click="turnAllOn">
-              <text class="batch-btn-text">{{ batchCommandLoading ? '执行中...' : '全部开始' }}</text>
-            </view>
-            <view class="batch-btn batch-btn-off" :class="{ disabled: batchCommandLoading }" @click="turnAllOff">
-              <text class="batch-btn-text">{{ batchCommandLoading ? '执行中...' : '全部暂停' }}</text>
-            </view>
-            <view class="batch-btn batch-btn-translate" :class="{ disabled: batchCommandLoading }" @click="translateAll">
-              <text class="batch-btn-text">{{ batchCommandLoading ? '执行中...' : '全部平移' }}</text>
+            <view class="group-dropdown-mask" v-if="groupDropdownVisible" @click="groupDropdownVisible = false"></view>
+            <text class="loading-text" v-if="boundLoading">加载中...</text>
+            <view class="batch-row" v-if="!boundLoading && filteredBoundDevices.length > 0">
+              <view class="batch-btn" :class="{ disabled: batchCommandLoading }" @click="turnAllOn">
+                <text class="batch-btn-text">{{ batchCommandLoading ? '执行中...' : '全部开始' }}</text>
+              </view>
+              <view class="batch-btn batch-btn-off" :class="{ disabled: batchCommandLoading }" @click="turnAllOff">
+                <text class="batch-btn-text">{{ batchCommandLoading ? '执行中...' : '全部暂停' }}</text>
+              </view>
+              <view class="batch-btn batch-btn-translate" :class="{ disabled: batchCommandLoading }" @click="translateAll">
+                <text class="batch-btn-text">{{ batchCommandLoading ? '执行中...' : '全部平移' }}</text>
+              </view>
             </view>
           </view>
           <view class="bound-grid" v-if="!boundLoading && filteredBoundDevices.length > 0">
@@ -170,15 +180,19 @@
         </view>
 
         <!-- ====== 附近蓝牙设备 ====== -->
-        <view class="section">
+        <view v-else class="section">
           <view class="section-header">
-            <text class="section-title">附近蓝牙设备</text>
+            <view v-if="scanning" class="device-checking-hint">
+              <view class="device-checking-spinner"></view>
+              <text>正在搜索附近设备</text>
+            </view>
+            <text v-else class="section-count">可连接 {{ connectableCount }} 台</text>
             <text class="section-count" v-if="devices.length > 0">共 {{ devices.length }} 台</text>
           </view>
 
           <uni-swipe-action>
             <uni-swipe-action-item
-              v-for="item in devices"
+              v-for="item in sortedBluetoothDevices"
               :key="item.mac"
               :right-options="swipeOptions"
               :show="item.show"
@@ -220,7 +234,7 @@
           </uni-swipe-action>
         </view>
 
-        <view class="empty-tip" v-if="devices.length === 0">
+        <view class="empty-tip" v-if="activeTab === 'bluetooth' && devices.length === 0">
           <text>暂无设备，点击下方按钮添加</text>
         </view>
       </view>
@@ -228,9 +242,9 @@
 
     <!-- 底部按钮 -->
     <view class="footer-action">
-      <button class="add-btn" @click="addDevice">
+      <button v-if="activeTab === 'bluetooth'" class="add-btn" @click="addDevice">
         <text class="plus">+</text>
-        <text>添加新设备</text>
+        <text>添加蓝牙设备</text>
       </button>
       <text class="company-text">APP版本: {{ appVersion }}</text>
     </view>
@@ -349,9 +363,13 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { onShow, onHide } from '@dcloudio/uni-app';
+import { sortBluetoothDevices } from '@/common/bluetoothDeviceSort.js';
 import http from '@/common/request.js';
 
 // ============ 已绑定设备 ============
+const activeTab = ref('bound');
+const scanning = ref(false);
+let pageVisible = false;
 const DEVICE_PAGE_SIZE = 10;
 const boundDevices = ref([]);
 const boundLoading = ref(false);
@@ -876,6 +894,7 @@ const loadSavedDevices = () => {
   if (hasMigration) uni.setStorageSync('SAVED_BLUETOOTH_DEVICES', saved);
 };
 
+const sortedBluetoothDevices = computed(() => sortBluetoothDevices(devices.value));
 const connectableCount = computed(() => devices.value.filter(d => d.canConnect).length);
 
 const startSilentScan = () => {
@@ -884,7 +903,7 @@ const startSilentScan = () => {
   if (!BAdapter) return;
   if (!BAdapter.isEnabled()) return uni.showToast({ title: '请开启蓝牙', icon: 'none' });
 
-  // 与“添加新设备”页面保持一致：Android 11 及以下需要开启定位服务。
+  // 与“添加蓝牙设备”页面保持一致：Android 11 及以下需要开启定位服务。
   const BuildVersion = plus.android.importClass('android.os.Build$VERSION');
   const sdkVersion = Number(BuildVersion.SDK_INT);
   if (sdkVersion < 31) {
@@ -911,14 +930,18 @@ const startSilentScan = () => {
     permissions,
     e => {
       isRequestingBluetoothPermission = false;
+      if (!pageVisible || activeTab.value !== 'bluetooth') return;
       if (e.deniedPresent.length > 0 || e.deniedAlways.length > 0) {
         uni.showToast({ title: sdkVersion >= 31 ? '需附近设备权限' : '需定位权限', icon: 'none' });
         return;
       }
-      doScan();
+      waitForDiscoveryStopped().then(() => {
+        if (pageVisible && activeTab.value === 'bluetooth' && !receiver && !isConnecting) doScan();
+      });
     },
     e => {
       isRequestingBluetoothPermission = false;
+      if (!pageVisible || activeTab.value !== 'bluetooth') return;
       console.error('[蓝牙权限申请失败]', e);
       uni.showToast({ title: '蓝牙权限申请失败', icon: 'none' });
     }
@@ -926,8 +949,6 @@ const startSilentScan = () => {
 };
 
 const doScan = () => {
-  stopSilentScan();
-
   receiver = plus.android.implements('io.dcloud.android.content.BroadcastReceiver', {
     onReceive: (context, intent) => {
       plus.android.importClass(intent);
@@ -950,7 +971,7 @@ const doScan = () => {
           match.signalLevel = getSignalLevel(rssi);
           match.signalColor = getSignalColor(match.signalLevel);
         }
-      } else if (action === BluetoothAdapter.ACTION_DISCOVERY_FINISHED) {
+      } else if (action === BluetoothAdapter.ACTION_DISCOVERY_FINISHED && !BAdapter.isDiscovering()) {
         stopSilentScan();
       }
     }
@@ -960,17 +981,19 @@ const doScan = () => {
   filter.addAction(BluetoothDevice.ACTION_FOUND);
   filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
   plus.android.runtimeMainActivity().registerReceiver(receiver, filter);
-  if (!BAdapter.startDiscovery()) {
+  scanning.value = !!BAdapter.startDiscovery();
+  if (!scanning.value) {
     stopSilentScan();
     uni.showToast({ title: '蓝牙搜索启动失败，请重试', icon: 'none' });
   }
 };
 
 const stopSilentScan = () => {
-  try {
-    if (BAdapter?.isDiscovering()) BAdapter.cancelDiscovery();
-    if (receiver) { plus.android.runtimeMainActivity().unregisterReceiver(receiver); receiver = null; }
-  } catch (e) { }
+  scanning.value = false;
+  if (!receiver) return;
+  try { plus.android.runtimeMainActivity().unregisterReceiver(receiver); } catch (e) { }
+  receiver = null;
+  try { if (BAdapter?.isDiscovering()) BAdapter.cancelDiscovery(); } catch (e) { }
 };
 
 const handleBoundDeviceNameUpdated = (payload) => {
@@ -985,18 +1008,36 @@ onMounted(() => {
   });
 });
 
+const refreshBluetooth = () => {
+  stopSilentScan();
+  loadSavedDevices();
+  startSilentScan();
+};
+
+const switchTab = tab => {
+  if (activeTab.value === tab) return;
+  groupDropdownVisible.value = false;
+  activeTab.value = tab;
+  if (tab === 'bluetooth') refreshBluetooth();
+  else stopSilentScan();
+};
+
 onShow(() => {
+  pageVisible = true;
   fetchBoundDevices();
   fetchDeviceSummary();
   fetchDeviceGroups();
-  loadSavedDevices();
-  // 关闭旧连接，释放设备让其恢复广播
-	try { getApp().globalData?.sppSocket?.close(); getApp().globalData.sppSocket = null; } catch (e) {}
-	startSilentScan();
+  // 从设备详情返回时释放旧连接
+  try { getApp().globalData?.sppSocket?.close(); getApp().globalData.sppSocket = null; } catch (e) { }
+  if (activeTab.value === 'bluetooth') refreshBluetooth();
 });
 
-onHide(stopSilentScan);
+onHide(() => {
+  pageVisible = false;
+  stopSilentScan();
+});
 onUnmounted(() => {
+  pageVisible = false;
   stopSilentScan();
   uni.$off('UPDATE_NETWORK_DEVICE_NAME', handleBoundDeviceNameUpdated);
 });
@@ -1084,34 +1125,26 @@ const goMine = () => { uni.navigateTo({ url: '/pages/mine/index' }); };
 
 const addDevice = () => { stopSilentScan(); uni.navigateTo({ url: '/pages/index/bluetooth' }); };
 
-const handleManualRefresh = () => {
+const handleManualRefresh = async () => {
+  if (activeTab.value === 'bluetooth') return refreshBluetooth();
   if (manualRefreshLoading.value) return;
   manualRefreshLoading.value = true;
   uni.showLoading({ title: '正在刷新...', mask: true });
-  stopSilentScan();
-  try { getApp().globalData?.sppSocket?.close(); getApp().globalData.sppSocket = null; } catch (e) { }
-  devices.value = [];
-  setTimeout(async () => {
-    try {
-      loadSavedDevices();
-      // 关闭旧连接，释放设备让其恢复广播
-      try { getApp().globalData?.sppSocket?.close(); getApp().globalData.sppSocket = null; } catch (e) { }
-      startSilentScan();
-      const results = await Promise.allSettled([
-        fetchBoundDevices({ throwOnError: true, refreshSummaryAfterStatus: false }),
-        fetchDeviceSummary(true),
-        fetchDeviceGroups(true),
-      ]);
-      const failedNames = ['设备列表', '设备统计', '设备分组'].filter((name, index) => results[index].status === 'rejected');
-      if (failedNames.length === 0) uni.showToast({ title: '刷新成功', icon: 'success' });
-      else uni.showToast({ title: `${failedNames.join('、')}刷新失败`, icon: 'none' });
-    } catch (error) {
-      uni.showToast({ title: '刷新失败', icon: 'none' });
-    } finally {
-      uni.hideLoading();
-      manualRefreshLoading.value = false;
-    }
-  }, 500);
+  try {
+    const results = await Promise.allSettled([
+      fetchBoundDevices({ throwOnError: true, refreshSummaryAfterStatus: false }),
+      fetchDeviceSummary(true),
+      fetchDeviceGroups(true),
+    ]);
+    const failedNames = ['设备列表', '设备统计', '设备分组'].filter((name, index) => results[index].status === 'rejected');
+    if (failedNames.length === 0) uni.showToast({ title: '刷新成功', icon: 'success' });
+    else uni.showToast({ title: `${failedNames.join('、')}刷新失败`, icon: 'none' });
+  } catch (error) {
+    uni.showToast({ title: '刷新失败', icon: 'none' });
+  } finally {
+    uni.hideLoading();
+    manualRefreshLoading.value = false;
+  }
 };
 
 const fetchAllSelectedBoundDeviceCodes = async () => {
@@ -1351,6 +1384,73 @@ const toBoundDevice = (item) => {
   color: #999;
 }
 
+.device-tabs {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  margin: 46rpx 30rpx 0;
+  padding: 8rpx;
+  border-radius: 26rpx;
+  background: #FFFFFF;
+  box-shadow: 0 6rpx 20rpx rgba(45, 49, 57, 0.05);
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 8rpx;
+    bottom: 8rpx;
+    left: 8rpx;
+    width: calc(50% - 8rpx);
+    border-radius: 20rpx;
+    background: linear-gradient(135deg, $primary-color, $primary-dark);
+    box-shadow: 0 3rpx 10rpx rgba($primary-color, 0.22);
+    transition: transform 0.2s ease-out;
+  }
+
+  &.bluetooth-active::before { transform: translateX(100%); }
+}
+
+.device-tab {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 76rpx;
+  color: #5E6166;
+  font-size: 30rpx;
+  font-weight: 500;
+  transition: color 0.2s ease-out;
+
+  &.active {
+    color: #FFFFFF;
+    font-weight: 700;
+  }
+}
+
+.tab-signal {
+  display: flex;
+  align-items: flex-end;
+  margin-right: 12rpx;
+
+  view {
+    width: 5rpx;
+    border-radius: 2rpx;
+    background: currentColor;
+
+    & + view { margin-left: 3rpx; }
+    &:nth-child(1) { height: 9rpx; }
+    &:nth-child(2) { height: 15rpx; }
+    &:nth-child(3) { height: 21rpx; }
+    &:nth-child(4) { height: 27rpx; }
+  }
+}
+
+.tab-bluetooth {
+  margin-right: 8rpx;
+  font-size: 36rpx;
+}
+
 /* ===== 滚动区域 ===== */
 .main-scroll {
   flex: 1;
@@ -1366,7 +1466,7 @@ const toBoundDevice = (item) => {
 
 /* ===== 通用区块 ===== */
 .section {
-  margin-top: 30rpx;
+  margin-top: 22rpx;
 }
 
 .section-header {
@@ -1380,32 +1480,37 @@ const toBoundDevice = (item) => {
   position: relative;
 }
 
+.device-controls {
+  margin-bottom: 24rpx;
+  padding: 16rpx 22rpx 22rpx;
+  border-radius: 28rpx;
+  background: #FFFFFF;
+  box-shadow: 0 6rpx 20rpx rgba(45, 49, 57, 0.04);
+}
+
 .section-actions {
   display: flex;
   align-items: center;
 }
 
-.section-actions .section-add-btn {
-  margin-left: 16rpx;
+.group-total {
+  flex-shrink: 0;
+  margin-left: 18rpx;
+  font-size: 24rpx;
+  color: #858C99;
 }
 
 .group-select {
   position: relative;
-  min-width: 168rpx;
-  max-width: 240rpx;
-  height: 52rpx;
-  padding: 0 18rpx;
-  border: 1rpx solid #E8EAF0;
-  border-radius: 17rpx;
-  background: #FFFFFF;
-  box-sizing: border-box;
+  min-width: 0;
+  max-width: 48%;
+  height: 68rpx;
   display: flex;
   align-items: center;
-  box-shadow: 0 3rpx 12rpx rgba(45, 49, 57, 0.04);
 
   &.open {
     z-index: 1002;
-    border-color: rgba($primary-color, 0.45);
+    .group-select-text { color: $primary-color; }
 
     .group-select-arrow {
       transform: rotate(225deg);
@@ -1417,9 +1522,10 @@ const toBoundDevice = (item) => {
 .group-select-text {
   flex: 1;
   min-width: 0;
-  font-size: 23rpx;
-  line-height: 32rpx;
-  color: #5E6166;
+  font-size: 30rpx;
+  font-weight: 600;
+  line-height: 40rpx;
+  color: #2D3139;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1439,9 +1545,9 @@ const toBoundDevice = (item) => {
 
 .group-dropdown {
   position: absolute;
-  right: 0;
-  top: 64rpx;
-  width: 280rpx;
+  left: 0;
+  top: 70rpx;
+  width: 340rpx;
   max-height: 420rpx;
   padding: 10rpx;
   border: 1rpx solid #ECEEF2;
@@ -1510,24 +1616,24 @@ const toBoundDevice = (item) => {
 
 .batch-row {
   display: flex;
-  margin-bottom: 24rpx;
+  margin-top: 14rpx;
 }
 
 .batch-btn {
   flex: 1;
-  height: 80rpx;
+  height: 76rpx;
   background: linear-gradient(135deg, $primary-color, $primary-dark);
-  border-radius: 24rpx;
+  border-radius: 18rpx;
   display: flex;
   align-items: center;
   justify-content: center;
   box-shadow: 0 6rpx 20rpx rgba($primary-color, 0.2);
-  margin-right: 20rpx;
+  margin-right: 16rpx;
 
   &:last-child { margin-right: 0; }
 
   .batch-btn-text {
-    font-size: 28rpx;
+    font-size: 26rpx;
     font-weight: 600;
     color: #FFFFFF;
   }
@@ -1554,26 +1660,21 @@ const toBoundDevice = (item) => {
   }
 }
 
-.section-title {
-  font-size: 32rpx;
-  font-weight: 700;
-  color: #2D3139;
-}
-
 .section-count {
   font-size: 24rpx;
   color: #AAB0BB;
 }
 
 .section-add-btn {
-  width: 52rpx;
-  height: 52rpx;
-  border-radius: 17rpx;
-  background: linear-gradient(135deg, #FFA53D, $primary-color);
   display: flex;
   align-items: center;
-  justify-content: center;
-  box-shadow: 0 5rpx 14rpx rgba(247, 150, 25, 0.24);
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 12rpx;
+  height: 68rpx;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: $primary-dark;
 
   &:active {
     opacity: 0.82;
@@ -1583,6 +1684,7 @@ const toBoundDevice = (item) => {
 
 .section-add-icon {
   position: relative;
+  margin-right: 8rpx;
   width: 22rpx;
   height: 22rpx;
 
@@ -1593,7 +1695,7 @@ const toBoundDevice = (item) => {
     left: 50%;
     top: 50%;
     border-radius: 3rpx;
-    background: #FFFFFF;
+    background: currentColor;
     transform: translate(-50%, -50%);
   }
 
@@ -1682,12 +1784,6 @@ const toBoundDevice = (item) => {
     transform: scale(0.985);
     box-shadow: 0 3rpx 14rpx rgba(45, 49, 57, 0.04);
   }
-}
-
-.section-title-wrap {
-  display: flex;
-  align-items: center;
-  min-width: 0;
 }
 
 .device-checking-hint {

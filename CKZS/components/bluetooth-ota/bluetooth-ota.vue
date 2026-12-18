@@ -13,7 +13,7 @@
             <template v-if="!stage">
                 <view class="ota-list-heading">
                     <text>选择固件</text>
-                    <text class="ota-refresh" @click="loadFirmwares">{{ loading ? '加载中…' : '刷新' }}</text>
+                    <text class="ota-refresh" @click="!loading && loadFirmwares()">{{ loading ? '加载中…' : '刷新' }}</text>
                 </view>
                 <scroll-view scroll-y class="ota-list">
                     <view v-if="loading" class="ota-empty">正在获取可用固件…</view>
@@ -57,7 +57,7 @@
 </template>
 
 <script setup>
-import { computed, ref, onUnmounted } from 'vue';
+import { computed, ref, watch, onUnmounted } from 'vue';
 import http from '@/common/request.js';
 import { getBluetoothOtaSocket, downloadBluetoothFirmware, readVerifiedFirmware, createBluetoothOtaTransport, removeFirmwareFile } from '@/common/bluetoothOta.js';
 import { transferBluetoothFirmware } from '@/common/otaProtocol.js';
@@ -69,6 +69,7 @@ const busy = ref(false);
 const loading = ref(false);
 const firmwares = ref([]);
 const selected = ref(null);
+let listRequestId = 0;
 const listError = ref('');
 const stage = ref('');
 const progress = ref(0);
@@ -80,18 +81,27 @@ const formatSize = size => Number(size) >= 1024 * 1024 ? `${(Number(size) / 1024
 const formatDate = value => value ? String(value).slice(0, 10) : '日期未知';
 
 const loadFirmwares = async () => {
-    if (loading.value || busy.value) return;
+    if (busy.value) return;
+    const requestId = ++listRequestId;
+    const currentVersion = props.currentVersion?.trim();
     loading.value = true;
     listError.value = '';
     selected.value = null;
     try {
-        const result = await http.get('/api/ota/bluetooth/firmwares');
-        if (disposed) return;
+        const result = await http.get('/api/ota/bluetooth/firmwares', currentVersion ? { currentVersion } : {});
+        if (disposed || requestId !== listRequestId) return;
         firmwares.value = Array.isArray(result) ? result : [];
     } catch (error) {
+        if (disposed || requestId !== listRequestId) return;
         listError.value = typeof error === 'string' ? error : error.message || '固件列表获取失败';
-    } finally { loading.value = false; }
+    } finally {
+        if (requestId === listRequestId) loading.value = false;
+    }
 };
+
+watch(() => props.currentVersion, () => {
+    if (visible.value && !stage.value) loadFirmwares();
+});
 
 const open = () => {
     if (busy.value) return;
@@ -125,10 +135,11 @@ const confirmUpgrade = () => {
 const startUpgrade = async () => {
     if (busy.value) return;
     const file = selected.value;
+    if (!file) return;
     let socket;
     try {
         socket = getBluetoothOtaSocket();
-        if (!file || !Number.isInteger(Number(file.firmwareSize)) || Number(file.firmwareSize) <= 0 || Number(file.firmwareSize) > 10 * 1024 * 1024 || !/^[a-f0-9]{64}$/i.test(file.firmwareSha256)) {
+        if (!Number.isInteger(Number(file.firmwareSize)) || Number(file.firmwareSize) <= 0 || Number(file.firmwareSize) > 10 * 1024 * 1024 || !/^[a-f0-9]{64}$/i.test(file.firmwareSha256)) {
             throw new Error('固件信息不完整或超过 10 MB，请刷新列表');
         }
     } catch (error) {

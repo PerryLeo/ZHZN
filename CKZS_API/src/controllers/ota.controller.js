@@ -4,11 +4,22 @@ import otaService from '../services/ota.service.js';
 
 const getOperator = userId => User.findByPk(userId, { attributes: ['id', 'role'] });
 
+const bluetoothFirmwareGroup = version => {
+  if (typeof version !== 'string') return null;
+  const suffix = version.trim().match(/V[123]$/i)?.[0].toUpperCase();
+  if (!suffix) return null;
+  return suffix === 'V1' ? 'V1' : 'V2/V3';
+};
+
 export const OtaController = {
   async bluetoothFirmwares(req, res) {
     try {
       const files = await otaService.listFirmwareFiles();
-      return success(res, files.map(file => ({
+      const group = bluetoothFirmwareGroup(req.query.currentVersion);
+      const compatibleFiles = group
+        ? files.filter(file => bluetoothFirmwareGroup(file.firmwareVersion) === group)
+        : files;
+      return success(res, compatibleFiles.map(file => ({
         ...file,
         downloadUrl: `/api/ota/bluetooth/firmwares/${encodeURIComponent(file.firmwareFile)}/download`,
       })));

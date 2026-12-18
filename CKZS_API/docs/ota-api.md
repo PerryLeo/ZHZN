@@ -42,7 +42,9 @@ OTA_MAX_CONCURRENCY=5
 
 `GET /api/ota/bluetooth/firmwares`
 
-列出服务器固件目录中的所有 `.pkg` 文件，按修改时间倒序排列。目录不存在或没有固件时返回空数组。
+可选查询参数 `currentVersion` 为设备当前完整版本号，例如 `?currentVersion=20261012-V2`。后缀为 V1 时仅返回 V1 固件，V2 或 V3 时返回 V2 和 V3 固件。匹配忽略大小写。未传、为空或无法识别时返回全部 `.pkg` 文件。
+
+列表按修改时间倒序排列。目录不存在或没有匹配固件时返回空数组。
 
 ```json
 {
