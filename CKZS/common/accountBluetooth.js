@@ -2,6 +2,8 @@ import { LEGACY_BLUETOOTH_KEY, getGuestDevices } from './bluetoothStorage.js';
 import http from './request.js';
 import { TOKEN_KEY } from './config.js';
 
+export const normalizeMac = mac => String(mac || '').replace(/[^0-9A-F]/gi, '').toUpperCase();
+
 export const fetchAccountDevices = async () => {
   const devices = [];
   const token = uni.getStorageSync(TOKEN_KEY);
@@ -15,6 +17,13 @@ export const fetchAccountDevices = async () => {
     page++;
   } while (page <= totalPages);
   return devices;
+};
+
+export const findAccountDeviceByMac = async mac => {
+  const address = normalizeMac(mac);
+  if (address.length !== 12) return;
+  const devices = await fetchAccountDevices();
+  return devices.find(device => normalizeMac(device.mac) === address);
 };
 
 // 兼容此前已导入并标记过的历史记录。

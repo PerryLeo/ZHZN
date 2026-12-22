@@ -131,6 +131,7 @@
                     <view class="setting-item" @click="checkAndOpenAppUpdate({ source: 'manual', manual: true })">
                         <text class="label">APP版本</text>
                         <view class="right-box">
+                            <AppUpdateBadge />
                             <text class="value">{{ appVersion }}</text>
                             <text class="iconfont icon-arrow-right"></text>
                         </view>
@@ -196,6 +197,7 @@
 import { ref } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import http from '@/common/request.js';
+import AppUpdateBadge from '@/components/app-update-badge/app-update-badge.vue';
 import { checkAndOpenAppUpdate, getInstalledApp } from '@/common/appUpdate.js';
 import { formatDefogTime, encodeDefogTime } from '@/common/defogTime.js';
 

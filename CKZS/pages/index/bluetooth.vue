@@ -18,7 +18,7 @@
             </view>
             <view class="scan-status">
                 <text class="status-text">{{ state.isScanning ? '正在搜索周围目标设备...' : '搜索已停止' }}</text>
-                <text class="status-sub">请确保设备蓝牙已开启</text>
+                <text class="status-sub">{{ state.scanHint || scanHint }}</text>
             </view>
         </view>
 
@@ -84,7 +84,7 @@ import { getGuestDevices, saveGuestDevices } from '@/common/bluetoothStorage.js'
 import { onMounted, onUnmounted, reactive } from 'vue';
 
 import { onLoad, onShow } from '@dcloudio/uni-app';
-import { fetchAccountDevices } from '@/common/accountBluetooth.js';
+import { fetchAccountDevices, normalizeMac } from '@/common/accountBluetooth.js';
 
 let account = false;
 let accountMacs = [];
@@ -93,8 +93,8 @@ onShow(async () => {
     if (!account) return;
     try {
         const devices = await fetchAccountDevices();
-        accountMacs = devices.map(item => item.mac).filter(Boolean);
-        state.devices = state.devices.filter(item => !accountMacs.includes(item.mac));
+        accountMacs = devices.map(item => normalizeMac(item.mac)).filter(Boolean);
+        state.devices = state.devices.filter(item => !accountMacs.includes(normalizeMac(item.mac)));
     } catch {
         uni.showToast({ title: '已绑定设备获取失败', icon: 'none' });
     }
@@ -102,6 +102,7 @@ onShow(async () => {
 
 const state = reactive({
     isScanning: false,
+    scanHint: '',
     devices: [],
 });
 
@@ -131,46 +132,107 @@ const getConnectErrorMessage = (error) => {
     return '连接失败，请确认设备已配对且在附近';
 };
 
-const startScan = () => {
-    if (isRequestingBluetoothPermission) return;
+const mainActivity = plus.android.runtimeMainActivity();
+const sdkVersion = Number(plus.android.importClass('android.os.Build$VERSION').SDK_INT);
+// 旧版基座在 Android 12 及以上仍按原有定位权限规则扫描。
+const targetSdk = Number(plus.android.getAttribute(mainActivity.getApplicationInfo(), 'targetSdkVersion'));
+const needsLocation = sdkVersion < 31 || (targetSdk > 0 && targetSdk < 31);
+const permissions = needsLocation
+    ? ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION']
+    : ['android.permission.BLUETOOTH_SCAN', 'android.permission.BLUETOOTH_CONNECT'];
+const scanHint = needsLocation
+    ? '请开启手机蓝牙和定位服务，并允许 App 访问位置'
+    : '请开启手机蓝牙，并允许 App 访问附近设备';
+const permissionHint = needsLocation
+    ? '请在应用权限中允许 App 在使用期间访问精确位置'
+    : '请在应用权限中允许 App 访问附近设备';
+let returningFromSettings = false;
+let disposed = false;
+
+const promptSetting = (action, content) => {
+    state.scanHint = content;
+    uni.showModal({
+        title: '无法搜索蓝牙设备',
+        content,
+        confirmText: '前往设置',
+        success: ({ confirm }) => {
+            if (!confirm || disposed) return;
+            try {
+                const Intent = plus.android.importClass('android.content.Intent');
+                const intent = new Intent(action);
+                if (action === 'android.settings.APPLICATION_DETAILS_SETTINGS') {
+                    const Uri = plus.android.importClass('android.net.Uri');
+                    intent.setData(Uri.parse('package:' + mainActivity.getPackageName()));
+                }
+                returningFromSettings = true;
+                mainActivity.startActivity(intent);
+            } catch (error) {
+                returningFromSettings = false;
+                uni.showToast({ title: '请手动打开系统设置', icon: 'none' });
+            }
+        }
+    });
+};
+
+const isLocationEnabled = () => {
+    const manager = mainActivity.getSystemService('location');
+    plus.android.importClass(manager);
+    return sdkVersion >= 28
+        ? manager.isLocationEnabled()
+        : manager.isProviderEnabled('gps') || manager.isProviderEnabled('network');
+};
+
+const scanWithPermission = (showPrompt = true) => {
+    const requireSetting = (action, hint) => {
+        if (showPrompt) promptSetting(action, hint);
+        else state.scanHint = hint;
+    };
     if (!BAdapter.isEnabled()) {
-        uni.showToast({ title: '请先开启蓝牙', icon: 'none', duration: 2000 });
+        return requireSetting('android.settings.BLUETOOTH_SETTINGS', '请开启手机蓝牙后重新搜索');
+    }
+    if (needsLocation && !isLocationEnabled()) {
+        return requireSetting('android.settings.LOCATION_SOURCE_SETTINGS', '请开启手机定位服务，以便搜索附近的蓝牙设备');
+    }
+    state.scanHint = '';
+    executeNativeDiscovery();
+};
+
+const startScan = () => {
+    if (disposed || isRequestingBluetoothPermission || isConnecting || state.isScanning) return;
+    if (!BAdapter) {
+        state.scanHint = '当前手机不支持蓝牙';
         return;
     }
-    // Android 12（API 31）及以上的蓝牙扫描不依赖定位服务，避免误拦截。
-    const BuildVersion = plus.android.importClass('android.os.Build$VERSION');
-    const sdkVersion = Number(BuildVersion.SDK_INT);
-    if (sdkVersion < 31) {
-        const context = plus.android.importClass("android.content.Context");
-        const locationManager = plus.android.importClass("android.location.LocationManager");
-        const main = plus.android.runtimeMainActivity();
-        const mainSvr = main.getSystemService(context.LOCATION_SERVICE);
-        if (!mainSvr.isProviderEnabled(locationManager.GPS_PROVIDER)) {
-            uni.showModal({ title: '提示', content: '请在系统设置中开启定位服务(GPS)后搜索', showCancel: false });
-            return;
-        }
-    }
-    const permissions = sdkVersion >= 31
-        ? ['android.permission.BLUETOOTH_SCAN', 'android.permission.BLUETOOTH_CONNECT']
-        : ['android.permission.ACCESS_FINE_LOCATION'];
-
+    // Android 12 起读取蓝牙开关状态也可能需要连接权限。
     isRequestingBluetoothPermission = true;
     plus.android.requestPermissions(
         permissions,
         (e) => {
             isRequestingBluetoothPermission = false;
-            if (e.deniedPresent.length > 0 || e.deniedAlways.length > 0) {
-                uni.showToast({ title: sdkVersion >= 31 ? '附近设备权限缺失' : '定位权限缺失', icon: 'none', duration: 2000 });
-                return;
+            if (disposed) return;
+            if (e.deniedPresent.length || e.deniedAlways.length) {
+                return promptSetting('android.settings.APPLICATION_DETAILS_SETTINGS', permissionHint);
             }
-            executeNativeDiscovery();
+            scanWithPermission();
         },
         (e) => {
             isRequestingBluetoothPermission = false;
+            if (disposed) return;
             console.error('[蓝牙权限申请失败]', e);
-            uni.showToast({ title: '蓝牙权限申请失败', icon: 'none', duration: 2000 });
+            promptSetting('android.settings.APPLICATION_DETAILS_SETTINGS', permissionHint);
         }
     );
+};
+
+const resumeScan = () => {
+    if (!returningFromSettings || disposed) return;
+    returningFromSettings = false;
+    // 未改变设置时保留提示，避免循环弹窗。
+    if (sdkVersion >= 23 && permissions.some(name => mainActivity.checkSelfPermission(name) !== 0)) {
+        state.scanHint = permissionHint;
+        return;
+    }
+    scanWithPermission(false);
 };
 
 const getSignalLevel = (rssi) => {
@@ -208,7 +270,8 @@ const executeNativeDiscovery = () => {
                 const signalLevel = getSignalLevel(rssi);
                 const signalColor = getSignalColor(signalLevel);
                 const isTarget = name && (name.startsWith('HF-SPP') || name.startsWith('LY-SPP') || name.startsWith('JDY'));
-                if (isTarget && !state.devices.find(d => d.mac === mac) && !(account ? accountMacs : savedMacs).includes(mac)) {
+                const savedDevice = account ? accountMacs.includes(normalizeMac(mac)) : savedMacs.includes(mac);
+                if (isTarget && !state.devices.find(d => d.mac === mac) && !savedDevice) {
                     state.devices.push({
                         name, mac, rssi, signalLevel, signalColor,
                         isAbnormal: name.startsWith('HF-SPP') || name.startsWith('JDY')
@@ -222,7 +285,10 @@ const executeNativeDiscovery = () => {
     filter.addAction(BluetoothDevice.ACTION_FOUND);
     filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
     main.registerReceiver(receiver, filter);
-    if (!BAdapter.startDiscovery()) stopScan();
+    if (!BAdapter.startDiscovery()) {
+        stopScan();
+        state.scanHint = '搜索启动失败，请检查蓝牙和应用权限后重试';
+    }
 };
 
 const stopScan = () => {
@@ -264,7 +330,7 @@ const connectDevice = (device) => {
             }
             uni.showToast({ title: '连接成功', icon: 'success', duration: 2000 });
             setTimeout(() => {
-                uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(device.name)}&initialName=${encodeURIComponent(device.name)}&remarkName=${encodeURIComponent(device.name)}&account=${account ? 1 : 0}&mac=${device.mac}` });
+                uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(device.name)}&initialName=${encodeURIComponent(device.name)}&remarkName=${encodeURIComponent(device.name)}&account=${account ? 1 : 0}&source=add&mac=${device.mac}` });
             }, 2000);
         } catch (e) {
             console.error('[蓝牙连接失败]', e);
@@ -278,8 +344,15 @@ const connectDevice = (device) => {
 };
 
 const goBack = () => uni.navigateBack();
-onMounted(() => startScan());
-onUnmounted(() => stopScan());
+onMounted(() => {
+    plus.globalEvent.addEventListener('resume', resumeScan);
+    startScan();
+});
+onUnmounted(() => {
+    disposed = true;
+    plus.globalEvent.removeEventListener('resume', resumeScan);
+    if (receiver) stopScan();
+});
 </script>
 
 <style lang="scss" scoped>

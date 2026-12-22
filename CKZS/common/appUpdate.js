@@ -3,7 +3,7 @@ import { API_BASE_URL } from './config.js';
 import { decodeBase64 } from './otaProtocol.js';
 
 export const APK_CACHE_KEY = 'APP_UPDATE_APK';
-export const appUpdateState = reactive({ visible: false, release: null, ownerRoute: '', source: 'background' });
+export const appUpdateState = reactive({ visible: false, hasOptionalUpdate: false, release: null, ownerRoute: '', source: 'background' });
 export const closeAppUpdate = () => { appUpdateState.visible = false; };
 let checking = false;
 let lastChecked = 0;
@@ -92,6 +92,9 @@ export const checkAndOpenAppUpdate = async ({ source = 'background', manual = fa
     try {
         const release = await checkAppVersion({ timeout: source === 'startup' ? 3000 : 8000 });
         lastChecked = Date.now();
+        appUpdateState.hasOptionalUpdate = Boolean(release && !release.forceUpdate);
+        // 自动检查普通更新时只显示入口标记，启动页继续正常跳转。
+        if (!manual && appUpdateState.hasOptionalUpdate) return false;
         if (getApp().globalData?.bluetoothOtaBusy) return false;
         if (!release) {
             if (manual) uni.showToast({ title: '当前已是最新版本', icon: 'none', duration: 2000 });

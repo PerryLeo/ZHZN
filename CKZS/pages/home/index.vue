@@ -192,7 +192,11 @@
                   @change="item.show = $event"
                   @click="onSwipeClick($event, item)"
                 >
-                  <view class="device-card" @click="toDeviceDetail(item)">
+                  <view
+                    class="device-card"
+                    @click="toDeviceDetail(item)"
+                    @longpress.stop="showDeviceActions(item)"
+                  >
                     <view class="bluetooth-head">
                       <view class="device-icon-box">
                         <text class="iconfont icon-lanya device-bt-icon"></text>
@@ -367,7 +371,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { onLoad, onShow, onHide } from '@dcloudio/uni-app';
 import { sortBluetoothDevices } from '@/common/bluetoothDeviceSort.js';
-import { fetchAccountDevices, importCachedBluetoothDevices } from '@/common/accountBluetooth.js';
+import { fetchAccountDevices, importCachedBluetoothDevices, normalizeMac } from '@/common/accountBluetooth.js';
 import http from '@/common/request.js';
 
 // ============ 已绑定设备 ============
@@ -928,8 +932,6 @@ const getSignalColor = (level) => {
   return '#E0E0E0';
 };
 
-const normalizeMac = (mac) => String(mac || '').replace(/[^0-9A-F]/gi, '').toUpperCase();
-
 const toBluetoothDevice = device => {
   const name = device.deviceName || device.deviceCode;
   return {
@@ -1179,6 +1181,7 @@ const confirmEdit = async () => {
 };
 
 const toDeviceDetail = item => {
+  if (shouldIgnoreCardClick()) return;
   if (!item.mac) return addDevice();
   if (!item.canConnect) return uni.showToast({ title: '设备不可连', icon: 'none' });
   if (isConnecting) return;
@@ -1199,7 +1202,7 @@ const toDeviceDetail = item => {
       socket.connect();
       if (!socket.isConnected()) throw new Error('Socket 未连接');
       getApp().globalData.sppSocket = socket;
-      uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(item.remarkName || '未知设备')}&initialName=${encodeURIComponent(item.initialName || item.name)}&remarkName=${encodeURIComponent(item.remarkName || '')}&account=1&deviceCode=${encodeURIComponent(item.deviceCode)}&mac=${item.mac}` });
+      uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(item.remarkName || '未知设备')}&initialName=${encodeURIComponent(item.initialName || item.name)}&remarkName=${encodeURIComponent(item.remarkName || '')}&account=1&source=bound&deviceCode=${encodeURIComponent(item.deviceCode || '')}&mac=${item.mac}` });
     } catch (e) {
       console.error('[蓝牙连接失败]', e);
       try { socket?.close(); } catch (closeError) { }
@@ -1292,6 +1295,7 @@ const deviceActionsVisible = ref(false);
 const unbindingDevice = ref(false);
 const selectedUnbindDevice = ref(null);
 let suppressCardClickUntil = 0;
+const shouldIgnoreCardClick = () => deviceActionsVisible.value || unbindDialogVisible.value || unbindingDevice.value || Date.now() < suppressCardClickUntil;
 
 const closeDeviceActions = () => {
   if (unbindingDevice.value) return;
@@ -1344,7 +1348,7 @@ const unbindSelectedDevice = async () => {
 };
 
 const toBoundDevice = (item) => {
-  if (deviceActionsVisible.value || unbindDialogVisible.value || unbindingDevice.value || Date.now() < suppressCardClickUntil) return;
+  if (shouldIgnoreCardClick()) return;
   if (item?.statusLoading) {
     uni.showToast({ title: '正在检测设备状态，请稍后进入', icon: 'none' });
     return;
@@ -2766,76 +2770,72 @@ const toBoundDevice = (item) => {
 
 .device-action-modal {
   width: 520rpx;
+  max-height: 80vh;
   display: flex;
   flex-direction: column;
-  max-height: 80vh;
+  border-radius: 32rpx;
+  box-shadow: 0 16rpx 56rpx rgba(24, 30, 42, 0.14);
 
-  .modal-header {
-    border-bottom: 2rpx solid #F2F2F2;
+  .modal-header { padding: 40rpx 36rpx 0; }
+  .modal-title { font-size: 34rpx; font-weight: 600; }
+
+  .device-action-body {
+    padding: 16rpx 36rpx 36rpx;
+    text-align: center;
+    overflow-y: auto;
   }
 
-  .modal-title { font-size: 34rpx; }
-
-  .modal-body { padding-bottom: 0; }
+  .device-action-list { padding: 0 36rpx; }
 
   .modal-footer {
     display: block;
+    padding: 16rpx 36rpx 36rpx;
     border-top: none;
-    padding: 30rpx 40rpx;
-
-    .btn-cancel {
-      height: 88rpx;
-      background: #F5F6FA;
-      color: #5E6166;
-      border: none;
-      border-radius: 44rpx;
-      font-size: 30rpx;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      &::after { border: none; }
-      &:active { background: #EEF0F5; }
-    }
   }
-}
 
-.device-action-list { padding: 20rpx 40rpx 40rpx; }
+  .device-action-option,
+  .btn-cancel {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 88rpx;
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 20rpx;
+    font-size: 30rpx;
+    font-weight: 500;
+    line-height: normal;
 
-.device-action-option {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 34rpx 40rpx;
-  margin-bottom: 20rpx;
-  background: #FCE8E6;
-  border: 2rpx solid transparent;
-  border-radius: 24rpx;
-  font-size: 30rpx;
-  font-weight: 600;
-  line-height: normal;
-  color: #C44740;
-  transition: all 0.2s;
-  &::after { border: none; }
-  &:active { transform: scale(0.98); background: #F8D9D6; }
-}
+    &::after { border: none; }
+    &:active { opacity: 0.78; }
+    &[disabled] { opacity: 0.6; }
+  }
 
-.device-action-body {
-  text-align: center;
+  .device-action-option {
+    background: #FFF1F0;
+    color: #CF3835;
+  }
+
+  .btn-cancel {
+    background: #F4F5F8;
+    color: #464C57;
+  }
 }
 
 .device-action-name {
   display: block;
-  font-size: 30rpx;
-  color: #2D3139;
+  font-size: 28rpx;
+  line-height: 40rpx;
+  color: #707682;
   word-break: break-all;
 }
 
 .device-action-description {
   display: block;
-  margin-top: 20rpx;
+  margin-top: 12rpx;
   font-size: 28rpx;
-  color: #5E6166;
+  color: #414650;
 }
 
 .modern-input { font-size: 30rpx; color: #333; width: 100%; }

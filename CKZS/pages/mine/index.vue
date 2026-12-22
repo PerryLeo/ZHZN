@@ -39,6 +39,7 @@
       <view class="action-btn" @click="handleCheckUpdate">
         <text class="action-text">APP版本</text>
         <view class="version-info">
+          <AppUpdateBadge />
           <text class="version-text">{{ checkingUpdate ? '检查中...' : appVersion }}</text>
           <text class="action-arrow iconfont icon-arrow-right"></text>
         </view>
@@ -73,6 +74,7 @@
 import { ref, computed, onMounted } from 'vue';
 import http from '@/common/request.js';
 import { TOKEN_KEY, USER_KEY } from '@/common/config.js';
+import AppUpdateBadge from '@/components/app-update-badge/app-update-badge.vue';
 import { checkAndOpenAppUpdate, getInstalledApp } from '@/common/appUpdate.js';
 
 const username = ref('');
