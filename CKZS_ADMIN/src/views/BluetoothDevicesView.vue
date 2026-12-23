@@ -25,11 +25,11 @@
         <table class="data-table">
           <thead><tr>
             <th>备注名称</th><th>设备初始名称</th><th>蓝牙 MAC 地址</th><th>设备编号</th>
-            <th>所属用户</th><th>绑定状态</th><th>绑定时间</th><th>更新时间</th>
+            <th>所属用户</th><th>绑定状态</th><th>绑定时间</th><th>更新时间</th><th>操作</th>
           </tr></thead>
           <tbody>
-            <tr v-if="loading"><td colspan="8" class="empty-state">正在加载蓝牙设备…</td></tr>
-            <tr v-else-if="!pageData.list.length"><td colspan="8" class="empty-state">{{ listError || '暂无符合条件的蓝牙设备' }}</td></tr>
+            <tr v-if="loading"><td colspan="9" class="empty-state">正在加载蓝牙设备…</td></tr>
+            <tr v-else-if="!pageData.list.length"><td colspan="9" class="empty-state">{{ listError || '暂无符合条件的蓝牙设备' }}</td></tr>
             <template v-else>
               <tr v-for="item in pageData.list" :key="item.id">
                 <td>{{ item.remarkName || '--' }}</td>
@@ -40,6 +40,17 @@
                 <td><span class="tag" :class="item.status === 1 ? 'success' : 'neutral'">{{ item.status === 1 ? '已绑定' : '未绑定' }}</span></td>
                 <td>{{ formatTime(item.bindAt) }}</td>
                 <td>{{ formatTime(item.updatedAt) }}</td>
+                <td>
+                  <div class="row-actions">
+                    <button class="text-btn" type="button" @click="openAction('detail', item)">查看详情</button>
+                    <button class="text-btn" type="button" @click="openAction('edit', item)">编辑</button>
+                    <button v-if="item.status === 1" class="text-btn danger" type="button" @click="openAction('unbind', item)">解绑</button>
+                    <template v-else>
+                      <button class="text-btn" type="button" @click="openAction('bind', item)">绑定</button>
+                      <button class="text-btn danger" type="button" @click="openAction('delete', item)">删除</button>
+                    </template>
+                  </div>
+                </td>
               </tr>
             </template>
           </tbody>
@@ -56,10 +67,51 @@
       />
     </div>
   </div>
+
+  <AppModal
+    :model-value="modal.visible"
+    :title="action.title"
+    :confirm-text="action.confirm"
+    :danger="modal.type === 'unbind' || modal.type === 'delete'"
+    :show-cancel="modal.type !== 'detail'"
+    :loading="submitting"
+    @update:model-value="closeAction"
+    @confirm="submitAction"
+  >
+    <template v-if="device">
+      <dl class="device-info">
+        <dt>设备初始名称</dt><dd>{{ device.deviceName || '--' }}</dd>
+        <dt>蓝牙 MAC 地址</dt><dd>{{ device.mac || '--' }}</dd>
+        <dt>设备编号</dt><dd>{{ device.deviceCode }}</dd>
+        <template v-if="modal.type !== 'edit'">
+          <dt>备注名称</dt><dd>{{ device.remarkName || '--' }}</dd>
+        </template>
+        <template v-if="modal.type === 'detail'">
+          <dt>所属用户</dt><dd>{{ device.owner?.username || '--' }}</dd>
+          <dt>绑定状态</dt><dd>{{ device.status === 1 ? '已绑定' : '未绑定' }}</dd>
+          <dt>绑定时间</dt><dd>{{ formatTime(device.bindAt) }}</dd>
+          <dt>更新时间</dt><dd>{{ formatTime(device.updatedAt) }}</dd>
+        </template>
+      </dl>
+      <div v-if="modal.type === 'edit'" class="form-field">
+        <label for="bt-remark">备注名称</label>
+        <input id="bt-remark" v-model.trim="modal.remarkName" class="form-control" maxlength="100" placeholder="请输入备注名称">
+      </div>
+      <div v-else-if="modal.type === 'bind'" class="form-field">
+        <label for="bt-user">目标用户</label>
+        <AppSearchSelect id="bt-user" v-model="modal.userId" label="目标用户" placeholder="请选择用户" search-placeholder="搜索用户账号" :options="ownerOptions" full-width />
+      </div>
+      <p v-else-if="modal.type === 'unbind'" class="confirm-copy">
+        确认解除此设备与用户 <strong>{{ device.owner?.username || device.userId }}</strong> 的绑定吗？解绑后将移出用户分组，保留设备登记记录。
+      </p>
+      <p v-else-if="modal.type === 'delete'" class="confirm-copy">确认永久删除这台蓝牙设备的登记记录吗？删除后无法恢复。</p>
+    </template>
+  </AppModal>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
+import AppModal from '../components/AppModal.vue';
 import AppIcon from '../components/AppIcon.vue';
 import AppPagination from '../components/AppPagination.vue';
 import AppSearchSelect from '../components/AppSearchSelect.vue';
@@ -113,15 +165,78 @@ const search = () => {
   return load(1);
 };
 
+const actions = {
+  detail: { title: '蓝牙设备详情', confirm: '关闭' },
+  edit: { title: '编辑蓝牙设备', confirm: '保存', success: '设备信息已更新' },
+  bind: { title: '绑定蓝牙设备', confirm: '确认绑定', success: '设备已绑定' },
+  unbind: { title: '解绑蓝牙设备', confirm: '确认解绑', success: '设备已解绑' },
+  delete: { title: '删除蓝牙设备', confirm: '确认删除', success: '设备已删除' },
+};
+const modal = reactive({ visible: false, type: 'detail', userId: '', remarkName: '' });
+const action = computed(() => actions[modal.type]);
+const device = ref(null);
+const submitting = ref(false);
+
+const openAction = async (type, item) => {
+  if (type === 'bind') {
+    try {
+      await loadUsers();
+      if (!ownerOptions.value.length) return showToast('暂无可分配的平台用户', 'error');
+    } catch (error) {
+      return showToast(error.message || '用户列表加载失败', 'error');
+    }
+  }
+  if (modal.visible || submitting.value || !pageData.list.includes(item)) return;
+  device.value = item;
+  Object.assign(modal, { visible: true, type, userId: '', remarkName: item.remarkName || '' });
+};
+
+const closeAction = () => {
+  if (!submitting.value) modal.visible = false;
+};
+
+const submitAction = async () => {
+  if (!modal.visible || submitting.value || !device.value) return;
+  if (modal.type === 'detail') return closeAction();
+  if (modal.type === 'bind' && !modal.userId) return showToast('请选择目标用户', 'error');
+
+  const path = `/api/admin/devices/${device.value.id}`;
+  submitting.value = true;
+  try {
+    switch (modal.type) {
+      case 'edit': await api.put(path, { remarkName: modal.remarkName }); break;
+      case 'bind': await api.post(`${path}/bind`, { userId: modal.userId }); break;
+      case 'unbind': await api.post(`${path}/unbind`); break;
+      case 'delete': await api.delete(path); break;
+      default: return;
+    }
+    modal.visible = false;
+    showToast(action.value.success);
+    await load(pageData.page);
+  } catch (error) {
+    showToast(error.message || '设备操作失败', 'error');
+  } finally {
+    submitting.value = false;
+  }
+};
+
+const loadUsers = async () => {
+  const users = await fetchAllUsers();
+  ownerOptions.value = users.map(user => ({ value: user.id, label: user.username }));
+};
+
 onMounted(() => {
   search();
-  fetchAllUsers()
-    .then(users => { ownerOptions.value = users.map(user => ({ value: user.id, label: user.username })); })
+  loadUsers()
     .catch(error => showToast(error.message || '用户列表加载失败', 'error'));
 });
 </script>
 
 <style scoped>
+.row-actions { white-space: nowrap; }
+.device-info { display: grid; grid-template-columns: auto 1fr; gap: 12px 20px; margin: 0 0 20px; font-size: 14px; }
+.device-info dt { color: #7e8798; }
+.device-info dd { margin: 0; overflow-wrap: anywhere; }
 .device-toolbar, .device-toolbar .filter-group { flex-wrap: wrap; }
 .owner-filter { max-width: 200px; }
 @media (max-width: 600px) {
