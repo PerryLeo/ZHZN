@@ -64,7 +64,8 @@ const avatar = computed(() => user?.username?.slice(0, 1).toUpperCase() || 'A');
 const mobileMenuOpen = ref(false);
 const pageContentRef = ref(null);
 const menu = [
-  { name: 'devices', label: '设备管理', icon: 'device' },
+  { name: 'devices', label: '4G设备管理', icon: 'device' },
+  { name: 'bluetooth-devices', label: '蓝牙设备管理', icon: 'bluetooth' },
   { name: 'users', label: '用户管理', icon: 'users' },
   { name: 'ota', label: 'OTA升级', icon: 'ota' },
   { name: 'app-versions', label: 'App版本管理', icon: 'ota' },

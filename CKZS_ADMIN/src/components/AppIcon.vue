@@ -22,6 +22,9 @@
       <path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4" />
       <path d="M10 10h4v4h-4z" />
     </template>
+    <template v-else-if="name === 'bluetooth'">
+      <path d="m5 6 14 11-7 5V2l7 5L5 18" />
+    </template>
     <template v-else-if="name === 'users'">
       <circle cx="9" cy="8" r="3" />
       <path d="M3.5 20v-1.5A4.5 4.5 0 0 1 8 14h2a4.5 4.5 0 0 1 4.5 4.5V20" />

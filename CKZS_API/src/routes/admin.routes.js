@@ -12,6 +12,7 @@ router.get('/users', AdminController.users);
 router.get('/users/:id/devices', AdminController.userDevices);
 router.get('/users/:id/device-groups', DeviceGroupController.listForUser);
 router.get('/devices', AdminController.devices);
+router.get('/bluetooth-devices', AdminController.bluetoothDevices);
 router.post('/devices', AdminController.createDevice);
 router.put('/devices/:id', AdminController.updateDevice);
 router.delete('/devices/:id', AdminController.deleteDevice);

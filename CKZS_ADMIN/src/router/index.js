@@ -15,7 +15,8 @@ const router = createRouter({
       component: () => import('../layouts/AdminLayout.vue'),
       children: [
         { path: '', redirect: '/devices' },
-        { path: 'devices', name: 'devices', component: () => import('../views/DevicesView.vue'), meta: { title: '设备管理', eyebrow: 'DEVICE ASSETS' } },
+        { path: 'devices', name: 'devices', component: () => import('../views/DevicesView.vue'), meta: { title: '4G设备管理', eyebrow: 'DEVICE ASSETS' } },
+        { path: 'bluetooth-devices', name: 'bluetooth-devices', component: () => import('../views/BluetoothDevicesView.vue'), meta: { title: '蓝牙设备管理', eyebrow: 'BLUETOOTH DEVICES' } },
         { path: 'devices/detail/:deviceCode', name: 'device-detail', component: () => import('../views/DeviceDetailView.vue'), meta: { title: '设备详情', eyebrow: 'DEVICE DETAIL' } },
         { path: 'users', name: 'users', component: () => import('../views/UsersView.vue'), meta: { title: '用户管理', eyebrow: 'USER ACCOUNTS' } },
         { path: 'ota', name: 'ota', component: () => import('../views/OtaView.vue'), meta: { title: 'OTA升级', eyebrow: 'FIRMWARE ROLLOUT' } },

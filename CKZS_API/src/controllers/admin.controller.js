@@ -112,6 +112,40 @@ export const AdminController = {
     }
   },
 
+  async bluetoothDevices(req, res) {
+    try {
+      const { page, pageSize, offset } = getPagination(req.query);
+      const keyword = String(req.query.keyword || '').trim();
+      const where = { deviceType: 'bluetooth' };
+      if (req.query.userId) {
+        const userId = Number(req.query.userId);
+        if (!Number.isSafeInteger(userId) || userId <= 0) return fail(res, '用户 ID 无效');
+        where.userId = userId;
+      }
+      if (['0', '1'].includes(req.query.status)) where.status = Number(req.query.status);
+      if (keyword) {
+        where[Op.or] = ['deviceName', 'remarkName', 'deviceCode', 'mac'].map(field => ({
+          [field]: { [Op.like]: `%${keyword}%` },
+        }));
+        const hex = keyword.replace(/[:-]/g, '').toUpperCase();
+        if (/^[0-9A-F]{1,12}$/.test(hex)) {
+          const mac = hex.match(/.{1,2}/g).join(':');
+          where[Op.or].push({ mac: { [Op.like]: `%${mac}%` } });
+        }
+      }
+      const { rows, count } = await Device.findAndCountAll({
+        where,
+        include: [{ model: User, as: 'owner', attributes: ['id', 'username'] }],
+        order: [['bindAt', 'DESC'], ['id', 'DESC']],
+        limit: pageSize,
+        offset,
+      });
+      return paginate(res, { list: rows, total: count, page, pageSize });
+    } catch (error) {
+      return fail(res, error.message || '蓝牙设备列表获取失败');
+    }
+  },
+
   async devices(req, res) {
     try {
       const { page, pageSize, offset } = getPagination(req.query);
