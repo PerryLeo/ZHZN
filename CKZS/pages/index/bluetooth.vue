@@ -88,7 +88,13 @@ import { fetchAccountDevices, normalizeMac } from '@/common/accountBluetooth.js'
 
 let account = false;
 let accountMacs = [];
-onLoad(options => { account = options.account === '1'; });
+let targetDeviceCode = '';
+let targetName = '';
+onLoad(options => {
+    account = options.account === '1';
+    targetDeviceCode = options.targetDeviceCode ? decodeURIComponent(options.targetDeviceCode) : '';
+    targetName = options.targetName ? decodeURIComponent(options.targetName) : '';
+});
 onShow(async () => {
     if (!account) return;
     try {
@@ -193,7 +199,9 @@ const scanWithPermission = (showPrompt = true) => {
     if (needsLocation && !isLocationEnabled()) {
         return requireSetting('android.settings.LOCATION_SOURCE_SETTINGS', '请开启手机定位服务，以便搜索附近的蓝牙设备');
     }
-    state.scanHint = '';
+    state.scanHint = targetDeviceCode
+        ? `请扫描并连接“${targetName || targetDeviceCode}”以确认实际蓝牙地址`
+        : '';
     executeNativeDiscovery();
 };
 
@@ -330,7 +338,8 @@ const connectDevice = (device) => {
             }
             uni.showToast({ title: '连接成功', icon: 'success', duration: 2000 });
             setTimeout(() => {
-                uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(device.name)}&initialName=${encodeURIComponent(device.name)}&remarkName=${encodeURIComponent(device.name)}&account=${account ? 1 : 0}&source=add&mac=${device.mac}` });
+                const targetQuery = targetDeviceCode ? `&targetDeviceCode=${encodeURIComponent(targetDeviceCode)}` : '';
+                uni.navigateTo({ url: `/pages/deviceState/index?name=${encodeURIComponent(device.name)}&initialName=${encodeURIComponent(device.name)}&remarkName=${encodeURIComponent(device.name)}&account=${account ? 1 : 0}&source=add&mac=${device.mac}${targetQuery}` });
             }, 2000);
         } catch (e) {
             console.error('[蓝牙连接失败]', e);

@@ -152,6 +152,7 @@ import { onLoad, onShow, onHide } from '@dcloudio/uni-app';
 import http from '@/common/request.js';
 import { TOKEN_KEY } from '@/common/config.js';
 import { findAccountDeviceByMac, normalizeMac } from '@/common/accountBluetooth.js';
+import { decideIdentityBindAction, parseDeviceIdentity } from '@/common/bluetoothIdentity.js';
 import { parseDeviceAlarms } from '@/common/deviceAlarm.js';
 import { formatDefogTime } from '@/common/defogTime.js';
 
@@ -203,7 +204,9 @@ let readInterval = null;
 let initialTimer = null;
 let clockTimer = null;
 let queryTimer = null;
+let identityTimer = null;
 let addingDevice = false;
+let targetDeviceCode = '';
 let restoring = false;
 let bindingError = '';
 let binding = false;
@@ -221,6 +224,7 @@ const readDeviceCode = value => {
 onLoad((options) => {
     state.account = options.account === '1';
     addingDevice = state.account && options.source === 'add';
+    targetDeviceCode = addingDevice && options.targetDeviceCode ? readDeviceCode(decodeURIComponent(options.targetDeviceCode)) : '';
     if (options.name) pageTitle.value = decodeURIComponent(options.name);
     if (options.mac) state.mac = options.mac;
     if (state.account && options.deviceCode) state.deviceCode = readDeviceCode(decodeURIComponent(options.deviceCode));
@@ -337,7 +341,12 @@ const restoreDeviceCode = async () => {
     }
 };
 
-const bindDevice = async (imei = '') => {
+const clearIdentityTimer = () => {
+    clearTimeout(identityTimer);
+    identityTimer = null;
+};
+
+const bindDevice = async (imei = '', { backfillOnly = false } = {}) => {
     if (!state.account || binding || !uni.getStorageSync(TOKEN_KEY)) return;
     const upgrading = !!imei && isPureBluetooth();
     if (!upgrading && (!addingDevice || state.deviceCode)) return;
@@ -347,6 +356,7 @@ const bindDevice = async (imei = '') => {
         const device = await http.post('/api/users/bindDevice', {
             ...(imei ? { deviceCode: imei } : { deviceType: 'bluetooth' }),
             ...(upgrading ? { upgradeFrom: state.deviceCode } : {}),
+            ...(backfillOnly ? { backfillOnly: true } : {}),
             deviceName: state.initialName,
             mac: state.mac,
         });
@@ -370,21 +380,37 @@ const bindDevice = async (imei = '') => {
     }
 };
 
-// 只依据完整的 DTU_IMEI 字段绑定，同批回执优先使用有效 IMEI。
+// 只依据完整的 DTU_IMEI 字段绑定：有效数字按 4G 绑定，DTU_IMEI:ERROR 按纯蓝牙绑定。
 const checkDeviceIdentity = (lines) => {
-    if (!state.account || (state.deviceCode && !isPureBluetooth())) return;
-    const text = lines.join('|').replace(/[<>]/g, '|');
-    const imei = text.match(/(?:^|\|)\s*DTU_IMEI:\s*(\d+)\s*(?:\||$)/i)?.[1];
-    if (imei && !/^0+$/.test(imei)) {
+    const identity = parseDeviceIdentity(lines);
+    const decision = decideIdentityBindAction({
+        identity,
+        account: state.account,
+        addingDevice,
+        currentDeviceCode: state.deviceCode,
+        targetDeviceCode,
+        isPureBluetooth: isPureBluetooth(),
+        identityPending,
+    });
+    if (decision.action === 'bind_4g') {
         identityPending = false;
-        if (binding || restoring) pendingImei = imei;
-        else bindDevice(imei);
+        clearIdentityTimer();
+        if (binding || restoring) pendingImei = decision.imei;
+        else bindDevice(decision.imei, { backfillOnly: decision.backfillOnly });
         return;
     }
-    if (!identityPending || binding || state.deviceCode) return;
-    if (!/(?:^|\|)\s*DTU_IMEI:\s*ERROR\s*(?:\||$)/i.test(text)) return;
-    identityPending = false;
-    bindDevice();
+    if (decision.action === 'bind_bluetooth') {
+        identityPending = false;
+        clearIdentityTimer();
+        if (!binding) bindDevice();
+        return;
+    }
+    if (decision.action === 'target_mismatch') {
+        identityPending = false;
+        clearIdentityTimer();
+        bindingError = '当前连接设备与所选 4G 设备不一致，未执行补录';
+        uni.showToast({ title: bindingError, icon: 'none', duration: 2500 });
+    }
 };
 
 const finishQuery = () => {
@@ -407,7 +433,17 @@ const requestDeviceData = (manual = false) => {
         return;
     }
     if (!sendInitCommand()) return;
+    clearIdentityTimer();
     identityPending = addingDevice && !state.deviceCode;
+    if (identityPending) {
+        identityTimer = setTimeout(() => {
+            identityTimer = null;
+            if (!identityPending || state.deviceCode || binding) return;
+            identityPending = false;
+            bindingError = '未读取到设备身份信息，请刷新重试';
+            uni.showToast({ title: bindingError, icon: 'none' });
+        }, 6500);
+    }
     if (manual) {
         isRefreshing.value = true;
         uni.showLoading({ title: '正在刷新...', mask: true });
@@ -419,7 +455,13 @@ const requestDeviceData = (manual = false) => {
         if (!sendInitCommand()) return finishQuery();
         queryTimer = setTimeout(() => {
             finishQuery();
-            identityPending = false;
+            if (identityPending) {
+                identityPending = false;
+                clearIdentityTimer();
+                bindingError = '获取设备身份超时，请刷新重试';
+                uni.showToast({ title: bindingError, icon: 'none' });
+                return;
+            }
             uni.showToast({ title: '获取设备数据超时', icon: 'none' });
         }, 3000);
     }, 3000);
@@ -438,6 +480,7 @@ const stopListening = () => {
     pendingImei = '';
     connected.value = false;
     finishControl();
+    clearIdentityTimer();
     clearTimeout(initialTimer);
     initialTimer = null;
     clearTimeout(clockTimer);

@@ -1,5 +1,6 @@
 import { Op } from 'sequelize';
 import { Device, User } from '../models/index.js';
+import { networkDevices } from '../utils/bluetooth.js';
 import { success, fail } from '../utils/response.js';
 import mqttService from '../services/mqtt.service.js';
 
@@ -17,6 +18,7 @@ export const DeviceController = {
 
       const device = await Device.findOne({ where: { deviceCode } });
       if (!device) return fail(res, '设备不存在', 404);
+      if (device.deviceType === 'bluetooth') return fail(res, '纯蓝牙设备不支持 4G 远程控制', 403);
       if (!device.userId || device.status !== 1) return fail(res, '设备未绑定，请先绑定设备');
       if (device.online !== 1) return fail(res, '设备离线，无法下发指令', 409);
       if (mqttService.isOtaBusy(deviceCode)) return fail(res, '设备正在升级，暂时无法下发其他指令', 409);
@@ -71,6 +73,7 @@ export const DeviceController = {
         where: {
           deviceCode: { [Op.in]: uniqueCodes },
           status: 1,
+          ...networkDevices,
           ...(isAdmin ? {} : { userId: req.user.id }),
         },
         attributes: ['deviceCode'],
@@ -128,6 +131,7 @@ export const DeviceController = {
       const allowedDevices = await Device.findAll({
         where: {
           deviceCode: { [Op.in]: uniqueCodes },
+          ...networkDevices,
           ...(isAdmin ? {} : { status: 1, userId: req.user.id }),
         },
         attributes: ['deviceCode', 'online'],

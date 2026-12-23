@@ -1,4 +1,4 @@
-import { networkDevices, normalizeMac } from '../utils/bluetooth.js';
+import { buildBluetoothDeviceCode, networkDevices, normalizeMac } from '../utils/bluetooth.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { Op } from 'sequelize';
@@ -104,12 +104,12 @@ export const UserController = {
       const bluetooth = req.body.deviceType === 'bluetooth';
       const backfill = req.body.backfillOnly === true;
       const upgradeFrom = req.body.upgradeFrom;
-      if (upgradeFrom != null && (bluetooth || backfill || !mac || upgradeFrom !== 'BT-' + mac.replace(/:/g, ''))) {
+      if (upgradeFrom != null && (bluetooth || backfill || !mac || upgradeFrom !== buildBluetoothDeviceCode(mac))) {
         return fail(res, '原蓝牙设备编码与地址不匹配');
       }
       if ((bluetooth || backfill || req.body.mac != null) && !mac) return fail(res, '蓝牙地址无效');
       if (bluetooth && (req.body.deviceCode || backfill)) return fail(res, '设备类型与编码不匹配');
-      const deviceCode = bluetooth ? 'BT-' + mac.replace(/:/g, '') : String(req.body.deviceCode || '').trim();
+      const deviceCode = bluetooth ? buildBluetoothDeviceCode(mac) : String(req.body.deviceCode || '').trim();
       const remarkName = String(req.body.remarkName || '').trim();
       if (remarkName.length > 100) return fail(res, '备注名称不能超过 100 个字符');
       // initialName 兼容旧版 App。
@@ -118,6 +118,21 @@ export const UserController = {
       if (!bluetooth && (!/^\d+$/.test(deviceCode) || /^0+$/.test(deviceCode))) return fail(res, '未获取到有效 IMEI，无法绑定设备');
       if (!deviceName) return fail(res, '缺少必填参数: deviceName');
       if (deviceCode.length > 100 || deviceName.length > 100) return fail(res, '设备编码和名称长度不能超过 100 个字符');
+
+      const rejectConflict = async (reason, message, extra = {}) => {
+        console.warn('[bindDevice conflict]', JSON.stringify({
+          reason,
+          userId: req.user.id,
+          deviceCode,
+          mac,
+          deviceType: bluetooth ? 'bluetooth' : 'dtu',
+          backfill,
+          upgradeFrom: upgradeFrom || null,
+          ...extra,
+        }));
+        await transaction.rollback();
+        return fail(res, message, 409, -1, { reason });
+      };
 
       transaction = await sequelize.transaction();
       let device = await Device.findOne({
@@ -130,26 +145,77 @@ export const UserController = {
         await transaction.rollback();
         return fail(res, '只能补录本人已绑定的 4G 设备', 403);
       }
+
+      if (device && device.userId && device.userId !== req.user.id) {
+        return rejectConflict('DEVICE_BOUND_OTHER_USER', '设备已被其他用户绑定', {
+          existingDeviceId: device.id,
+          existingUserId: device.userId,
+        });
+      }
+
       if (mac) {
         const linked = await Device.findOne({ where: { mac }, transaction, lock: transaction.LOCK.UPDATE });
         // 从已绑定列表发起升级时，原记录失效不能回退到新建设备。
         if (upgradeFrom && (!linked || linked.userId !== req.user.id || linked.status !== 1 ||
             (linked.deviceCode !== upgradeFrom && linked.deviceCode !== deviceCode))) {
-          await transaction.rollback();
-          return fail(res, '原设备绑定已变更，请刷新列表', 409);
+          return rejectConflict('UPGRADE_SOURCE_CHANGED', '原设备绑定已变更，请刷新列表', {
+            linkedDeviceId: linked?.id ?? null,
+            linkedDeviceCode: linked?.deviceCode ?? null,
+            linkedUserId: linked?.userId ?? null,
+          });
         }
-        if (!device && !bluetooth && !backfill && linked?.deviceType === 'bluetooth') {
+        // 仅在显式从本人已绑定的纯蓝牙记录升级、且目标 IMEI 尚未登记时，原地升级为 4G 记录。
+        if (!device && !bluetooth && !backfill && upgradeFrom && linked?.deviceType === 'bluetooth') {
           if (linked.userId && linked.userId !== req.user.id) {
-            await transaction.rollback();
-            return fail(res, '设备已被其他用户绑定', 409);
+            return rejectConflict('DEVICE_BOUND_OTHER_USER', '设备已被其他用户绑定', {
+              linkedDeviceId: linked.id,
+              linkedUserId: linked.userId,
+            });
           }
           device = linked;
           device.deviceCode = deviceCode;
           device.deviceType = 'dtu';
         }
-        if ((linked && linked.deviceCode !== deviceCode) || (device?.mac && device.mac !== mac)) {
-          await transaction.rollback();
-          return fail(res, '蓝牙地址与已登记设备不一致', 409);
+        if (device?.mac && device.mac !== mac) {
+          return rejectConflict(
+            'DEVICE_MAC_MISMATCH',
+            device.deviceType === 'bluetooth'
+              ? '该蓝牙设备已登记其他蓝牙地址，请核实后处理'
+              : '该 4G 设备已登记其他蓝牙地址，请核实后处理',
+            {
+              existingDeviceId: device.id,
+              existingMac: device.mac,
+            }
+          );
+        }
+        if (linked && linked.deviceCode !== deviceCode) {
+          if (linked.userId && linked.userId !== req.user.id) {
+            return rejectConflict('MAC_BOUND_OTHER_USER', '该蓝牙地址已被其他账号绑定', {
+              existingDeviceId: device?.id ?? null,
+              linkedDeviceId: linked.id,
+              linkedDeviceCode: linked.deviceCode,
+              linkedUserId: linked.userId,
+            });
+          }
+          if (bluetooth && linked.deviceType !== 'bluetooth') {
+            return rejectConflict('MAC_REGISTERED_OTHER_4G_RECORD', '该蓝牙地址已登记在 4G 设备中，请按 4G 设备重新绑定', {
+              existingDeviceId: device?.id ?? null,
+              linkedDeviceId: linked.id,
+              linkedDeviceCode: linked.deviceCode,
+            });
+          }
+          if (linked.deviceType === 'bluetooth') {
+            return rejectConflict('MAC_REGISTERED_OTHER_BLUETOOTH_RECORD', '该蓝牙地址已登记在另一条独立蓝牙记录中，请核实并处理历史记录', {
+              existingDeviceId: device?.id ?? null,
+              linkedDeviceId: linked.id,
+              linkedDeviceCode: linked.deviceCode,
+            });
+          }
+          return rejectConflict('MAC_REGISTERED_OTHER_4G_RECORD', '该蓝牙地址已登记在其他 4G 设备中，请核实后处理', {
+            existingDeviceId: device?.id ?? null,
+            linkedDeviceId: linked.id,
+            linkedDeviceCode: linked.deviceCode,
+          });
         }
       }
       if (!device) {
@@ -163,8 +229,10 @@ export const UserController = {
 
       // 已被别人绑定（userId 非空且不是当前用户）
       if (device.userId && device.userId !== req.user.id) {
-        await transaction.rollback();
-        return fail(res, '设备已被其他用户绑定', 409);
+        return rejectConflict('DEVICE_BOUND_OTHER_USER', '设备已被其他用户绑定', {
+          existingDeviceId: device.id,
+          existingUserId: device.userId,
+        });
       }
       if (mac && !device.mac) device.mac = mac;
       if (!device.deviceName) device.deviceName = deviceName;
@@ -179,7 +247,7 @@ export const UserController = {
       device.userId = req.user.id;
       device.status = 1;
       device.online = 0;
-      device.remarkName = remarkName || device.deviceName;
+      device.remarkName = remarkName || device.remarkName || device.deviceName;
       device.bindAt = new Date();
       await device.save({ transaction });
       await transaction.commit();

@@ -10,11 +10,11 @@ export const success = (res, data = null, message = 'ok', statusCode = 200) => {
   });
 };
 
-export const fail = (res, message = '请求失败', statusCode = 400, code = -1) => {
+export const fail = (res, message = '请求失败', statusCode = 400, code = -1, data = null) => {
   return res.status(statusCode).json({
     code,
     message,
-    data: null,
+    data,
   });
 };
 

@@ -12,6 +12,7 @@
           <input v-model.trim="query.keyword" placeholder="搜索名称、编号或 MAC 地址" @keyup.enter="search">
         </div>
         <AppSearchSelect v-model="query.userId" class="owner-filter" label="所属用户" empty-label="全部用户" search-placeholder="搜索用户账号" :options="ownerOptions" @change="search" />
+        <AppSearchSelect v-model="query.deviceType" label="设备类型" empty-label="全部类型" :options="deviceTypeOptions" @change="search" />
         <AppSearchSelect v-model="query.status" label="绑定状态" empty-label="全部绑定状态" :options="bindingOptions" @change="search" />
         <button class="secondary-btn" type="button" @click="search">查询</button>
         <button class="icon-btn" type="button" title="刷新当前页" aria-label="刷新当前页" :disabled="loading" @click="load(pageData.page)">
@@ -24,17 +25,21 @@
       <div class="table-scroll">
         <table class="data-table">
           <thead><tr>
-            <th>备注名称</th><th>设备初始名称</th><th>蓝牙 MAC 地址</th><th>设备编号</th>
+            <th>备注名称</th><th>设备初始名称</th><th>设备类型</th><th>蓝牙 MAC 地址</th><th>设备编号</th>
             <th>所属用户</th><th>绑定状态</th><th>绑定时间</th><th>更新时间</th><th>操作</th>
           </tr></thead>
           <tbody>
-            <tr v-if="loading"><td colspan="9" class="empty-state">正在加载蓝牙设备…</td></tr>
-            <tr v-else-if="!pageData.list.length"><td colspan="9" class="empty-state">{{ listError || '暂无符合条件的蓝牙设备' }}</td></tr>
+            <tr v-if="loading"><td colspan="10" class="empty-state">正在加载蓝牙设备…</td></tr>
+            <tr v-else-if="!pageData.list.length"><td colspan="10" class="empty-state">{{ listError || '暂无符合条件的蓝牙设备' }}</td></tr>
             <template v-else>
               <tr v-for="item in pageData.list" :key="item.id">
                 <td>{{ item.remarkName || '--' }}</td>
                 <td>{{ item.deviceName || '--' }}</td>
-                <td>{{ item.mac || '--' }}</td>
+                <td><span class="tag" :class="item.deviceType === 'bluetooth' ? 'neutral' : 'info'">{{ formatDeviceType(item.deviceType) }}</span></td>
+                <td>
+                  <span v-if="item.mac">{{ item.mac }}</span>
+                  <span v-else class="missing-mac-label">未登记蓝牙地址</span>
+                </td>
                 <td>{{ item.deviceCode }}</td>
                 <td>{{ item.owner?.username || '--' }}</td>
                 <td><span class="tag" :class="item.status === 1 ? 'success' : 'neutral'">{{ item.status === 1 ? '已绑定' : '未绑定' }}</span></td>
@@ -81,7 +86,8 @@
     <template v-if="device">
       <dl class="device-info">
         <dt>设备初始名称</dt><dd>{{ device.deviceName || '--' }}</dd>
-        <dt>蓝牙 MAC 地址</dt><dd>{{ device.mac || '--' }}</dd>
+        <dt>设备类型</dt><dd>{{ formatDeviceType(device.deviceType) }}</dd>
+        <dt>蓝牙 MAC 地址</dt><dd><span v-if="device.mac">{{ device.mac }}</span><span v-else class="missing-mac-label">未登记蓝牙地址</span></dd>
         <dt>设备编号</dt><dd>{{ device.deviceCode }}</dd>
         <template v-if="modal.type !== 'edit'">
           <dt>备注名称</dt><dd>{{ device.remarkName || '--' }}</dd>
@@ -102,9 +108,9 @@
         <AppSearchSelect id="bt-user" v-model="modal.userId" label="目标用户" placeholder="请选择用户" search-placeholder="搜索用户账号" :options="ownerOptions" full-width />
       </div>
       <p v-else-if="modal.type === 'unbind'" class="confirm-copy">
-        确认解除此设备与用户 <strong>{{ device.owner?.username || device.userId }}</strong> 的绑定吗？解绑后将移出用户分组，保留设备登记记录。
+        确认解除此设备与用户 <strong>{{ device.owner?.username || device.userId }}</strong> 的绑定吗？{{ device.deviceType !== 'bluetooth' ? '该 4G 设备与 4G 列表共用同一条记录，解绑后将同步清除账号归属与分组，保留设备编码和蓝牙地址。' : '解绑后将移出用户分组，保留设备登记记录。' }}
       </p>
-      <p v-else-if="modal.type === 'delete'" class="confirm-copy">确认永久删除这台蓝牙设备的登记记录吗？删除后无法恢复。</p>
+      <p v-else-if="modal.type === 'delete'" class="confirm-copy">{{ device.deviceType !== 'bluetooth' ? '该 4G 设备与 4G 列表共用同一条记录，确认永久删除其登记记录吗？删除后无法恢复。' : '确认永久删除这台蓝牙设备的登记记录吗？删除后无法恢复。' }}</p>
     </template>
   </AppModal>
 </template>
@@ -123,7 +129,12 @@ const bindingOptions = [
   { value: '1', label: '已绑定' },
   { value: '0', label: '未绑定' },
 ];
-const query = reactive({ keyword: '', userId: '', status: '' });
+const deviceTypeOptions = [
+  { value: 'dtu', label: '4G 设备' },
+  { value: 'bluetooth', label: '纯蓝牙设备' },
+];
+const formatDeviceType = (type) => (type === 'bluetooth' ? '纯蓝牙设备' : '4G 设备');
+const query = reactive({ keyword: '', userId: '', deviceType: '', status: '' });
 const pageData = reactive({ page: 1, pageSize: 10, list: [], total: 0, totalPages: 0 });
 const ownerOptions = ref([]);
 const loading = ref(false);
@@ -239,6 +250,8 @@ onMounted(() => {
 .device-info dd { margin: 0; overflow-wrap: anywhere; }
 .device-toolbar, .device-toolbar .filter-group { flex-wrap: wrap; }
 .owner-filter { max-width: 200px; }
+.tag.info { color: #2b59c3; background: #edf3ff; }
+.missing-mac-label { color: #b45309; font-size: 13px; }
 @media (max-width: 600px) {
   .device-toolbar .filter-group :deep(.search-select) {
     flex: 1 1 calc(50% - 4px);

@@ -1,4 +1,4 @@
-import { networkDevices } from '../utils/bluetooth.js';
+import { bluetoothViewDeviceTypes, networkDevices } from '../utils/bluetooth.js';
 import { Op } from 'sequelize';
 import sequelize from '../config/database.js';
 import { Device, User, DeviceGroup, DeviceGroupMember, clearDeviceMemberships } from '../models/index.js';
@@ -116,7 +116,19 @@ export const AdminController = {
     try {
       const { page, pageSize, offset } = getPagination(req.query);
       const keyword = String(req.query.keyword || '').trim();
-      const where = { deviceType: 'bluetooth' };
+      const deviceType = String(req.query.deviceType || '').trim();
+      const macStatus = String(req.query.macStatus || '').trim();
+      const where = {};
+      if (deviceType) {
+        if (!bluetoothViewDeviceTypes.includes(deviceType)) return fail(res, '设备类型无效');
+        where.deviceType = deviceType;
+      } else {
+        where.deviceType = { [Op.in]: bluetoothViewDeviceTypes };
+      }
+      if (macStatus) {
+        if (!['registered', 'missing'].includes(macStatus)) return fail(res, '蓝牙地址状态无效');
+        where.mac = macStatus === 'registered' ? { [Op.ne]: null } : null;
+      }
       if (req.query.userId) {
         const userId = Number(req.query.userId);
         if (!Number.isSafeInteger(userId) || userId <= 0) return fail(res, '用户 ID 无效');

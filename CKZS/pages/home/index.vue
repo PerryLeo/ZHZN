@@ -216,7 +216,7 @@
                     </view>
                     <text class="d-name">{{ item.remarkName || '未知设备' }}</text>
                     <text v-if="item.mac" class="d-id">MAC: {{ item.mac }}</text>
-                    <text v-else class="d-id missing-mac">点击补录 MAC 地址</text>
+                    <text v-else class="d-id missing-mac">未登记蓝牙地址</text>
                   </view>
                 </uni-swipe-action-item>
               </view>
@@ -331,7 +331,7 @@
               </view>
               <view class="group-device-info">
                 <text class="group-device-name">{{ device.remarkName || device.deviceName || device.deviceCode }}</text>
-                <text class="group-device-code">{{ isBluetoothTab ? (device.mac || '待补录 MAC') : device.deviceCode }}</text>
+                <text class="group-device-code">{{ isBluetoothTab ? (device.mac || '未登记蓝牙地址') : device.deviceCode }}</text>
               </view>
               <view class="group-device-check" :class="{ checked: isGroupDeviceSelected(device.id) }">
                 <view class="group-device-checkmark"></view>
@@ -371,7 +371,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { onLoad, onShow, onHide } from '@dcloudio/uni-app';
 import { sortBluetoothDevices } from '@/common/bluetoothDeviceSort.js';
-import { fetchAccountDevices, importCachedBluetoothDevices, normalizeMac } from '@/common/accountBluetooth.js';
+import { fetchAccountDevices, normalizeMac } from '@/common/accountBluetooth.js';
 import http from '@/common/request.js';
 
 // ============ 已绑定设备 ============
@@ -1117,19 +1117,9 @@ const switchTab = tab => {
   else stopSilentScan();
 };
 
-let importStarted = false;
 onShow(() => {
   pageVisible = true;
-  const initialList = fetchBoundDevices();
-  if (!importStarted) {
-    importStarted = true;
-    // 迁移与首屏加载并行，完成后只刷新一次。
-    Promise.all([initialList, importCachedBluetoothDevices()]).then(([, changed]) => {
-      if (!changed || !pageVisible) return;
-      fetchBoundDevices();
-      if (activeTab.value === 'bluetooth' && !isConnecting) refreshBluetooth();
-    }).catch(error => console.warn('历史蓝牙设备导入失败', error?.message));
-  }
+  fetchBoundDevices();
   fetchDeviceSummary();
   fetchDeviceGroups();
   // 从设备详情返回时释放旧连接
@@ -1182,7 +1172,13 @@ const confirmEdit = async () => {
 
 const toDeviceDetail = item => {
   if (shouldIgnoreCardClick()) return;
-  if (!item.mac) return addDevice();
+  if (!item.mac) {
+    stopSilentScan();
+    uni.navigateTo({
+      url: `/pages/index/bluetooth?account=1&targetDeviceCode=${encodeURIComponent(item.deviceCode || '')}&targetName=${encodeURIComponent(item.remarkName || item.initialName || '')}`
+    });
+    return;
+  }
   if (!item.canConnect) return uni.showToast({ title: '设备不可连', icon: 'none' });
   if (isConnecting) return;
   isConnecting = true;

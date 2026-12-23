@@ -1,4 +1,9 @@
 export const networkDevices = { deviceType: 'dtu' };
+export const bluetoothViewDeviceTypes = ['dtu', 'bluetooth'];
+
+export function buildBluetoothDeviceCode(mac) {
+  return 'BT-' + String(mac || '').replace(/:/g, '');
+}
 
 export function normalizeMac(value) {
   const mac = String(value || '').trim().toUpperCase();
