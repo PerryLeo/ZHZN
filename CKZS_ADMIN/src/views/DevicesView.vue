@@ -636,38 +636,6 @@ onMounted(() => Promise.all([
 <style scoped>
 .device-toolbar, .device-toolbar .filter-group { flex-wrap: wrap; }
 .owner-filter { max-width: 200px; }
-.table-sort-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  margin-left: -6px;
-  border: 0;
-  border-radius: 6px;
-  color: inherit;
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
-  transition: color .15s ease, background .15s ease;
-}
-.table-sort-btn:hover { color: var(--ink); background: rgba(49, 87, 229, .06); }
-.table-sort-btn.active { color: var(--primary); }
-.sort-caret {
-  display: inline-flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.sort-caret i {
-  display: block;
-  width: 0;
-  height: 0;
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-}
-.sort-caret i.up { border-bottom: 5px solid #c0c7d6; }
-.sort-caret i.down { border-top: 5px solid #c0c7d6; }
-.sort-caret i.up.active { border-bottom-color: var(--primary); }
-.sort-caret i.down.active { border-top-color: var(--primary); }
 
 @media (max-width: 900px) {
   .owner-filter { max-width: none; }

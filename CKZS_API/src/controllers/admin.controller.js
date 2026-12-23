@@ -11,6 +11,27 @@ const getPagination = (query) => {
   return { page, pageSize, offset: (page - 1) * pageSize };
 };
 
+const paginateDevicesByRemarkName = async ({ where, scopeWhere, page, pageSize, offset, sortOrder }) => {
+  const allRefs = await Device.findAll({
+    where,
+    attributes: ['id', 'remarkName'],
+    raw: true,
+  });
+  allRefs.sort((a, b) => compareByRemarkName(a, b, sortOrder));
+  const total = allRefs.length;
+  const pageIds = allRefs.slice(offset, offset + pageSize).map(item => item.id);
+  if (!pageIds.length) {
+    return { list: [], total, page, pageSize };
+  }
+  const rows = await Device.findAll({
+    where: { ...scopeWhere, id: { [Op.in]: pageIds } },
+    include: [{ model: User, as: 'owner', attributes: ['id', 'username'] }],
+  });
+  const rowMap = new Map(rows.map(row => [row.id, row]));
+  const list = pageIds.map(id => rowMap.get(id)).filter(Boolean);
+  return { list, total, page, pageSize };
+};
+
 export const AdminController = {
   async dashboard(req, res) {
     try {
@@ -145,6 +166,21 @@ export const AdminController = {
           where[Op.or].push({ mac: { [Op.like]: `%${mac}%` } });
         }
       }
+      const sortBy = String(req.query.sortBy || '').trim();
+      const sortOrder = String(req.query.sortOrder || '').trim().toLowerCase() === 'desc' ? 'desc' : 'asc';
+
+      if (sortBy === 'remarkName') {
+        const result = await paginateDevicesByRemarkName({
+          where,
+          scopeWhere: { deviceType: where.deviceType },
+          page,
+          pageSize,
+          offset,
+          sortOrder,
+        });
+        return paginate(res, result);
+      }
+
       const { rows, count } = await Device.findAndCountAll({
         where,
         include: [{ model: User, as: 'owner', attributes: ['id', 'username'] }],
@@ -201,24 +237,15 @@ export const AdminController = {
       const sortOrder = String(req.query.sortOrder || '').trim().toLowerCase() === 'desc' ? 'desc' : 'asc';
 
       if (sortBy === 'remarkName') {
-        const allRefs = await Device.findAll({
+        const result = await paginateDevicesByRemarkName({
           where,
-          attributes: ['id', 'remarkName'],
-          raw: true,
+          scopeWhere: networkDevices,
+          page,
+          pageSize,
+          offset,
+          sortOrder,
         });
-        allRefs.sort((a, b) => compareByRemarkName(a, b, sortOrder));
-        const total = allRefs.length;
-        const pageIds = allRefs.slice(offset, offset + pageSize).map(item => item.id);
-        if (!pageIds.length) {
-          return paginate(res, { list: [], total, page, pageSize });
-        }
-        const rows = await Device.findAll({
-          where: { ...networkDevices, id: { [Op.in]: pageIds } },
-          include: [{ model: User, as: 'owner', attributes: ['id', 'username'] }],
-        });
-        const rowMap = new Map(rows.map(row => [row.id, row]));
-        const list = pageIds.map(id => rowMap.get(id)).filter(Boolean);
-        return paginate(res, { list, total, page, pageSize });
+        return paginate(res, result);
       }
 
       const { rows, count } = await Device.findAndCountAll({

@@ -13,7 +13,8 @@
         </div>
         <AppSearchSelect v-model="query.userId" class="owner-filter" label="所属用户" empty-label="全部用户" search-placeholder="搜索用户账号" :options="ownerOptions" @change="search" />
         <AppSearchSelect v-model="query.deviceType" label="设备类型" empty-label="全部类型" :options="deviceTypeOptions" @change="search" />
-        <AppSearchSelect v-model="query.status" label="绑定状态" empty-label="绑定状态" :options="bindingOptions" @change="search" />
+        <AppSearchSelect v-model="query.status" label="绑定状态" placeholder="绑定状态" empty-label="全部绑定状态" :options="bindingOptions" @change="search" />
+        <AppSearchSelect v-model="query.macStatus" label="蓝牙地址" placeholder="蓝牙地址" empty-label="全部蓝牙地址" :options="macStatusOptions" @change="search" />
         <button class="secondary-btn" type="button" @click="search">查询</button>
         <button class="icon-btn" type="button" title="刷新当前页" aria-label="刷新当前页" :disabled="loading" @click="load(pageData.page)">
           <AppIcon name="refresh" :size="19" />
@@ -25,22 +26,43 @@
       <div class="table-scroll">
         <table class="data-table">
           <thead><tr>
-            <th>备注名称</th><th>设备初始名称</th><th>设备类型</th><th>蓝牙 MAC 地址</th><th>设备编号</th>
+            <th :aria-sort="getAriaSort('remarkName')">
+              <button
+                class="table-sort-btn"
+                :class="{ active: query.sortBy === 'remarkName' }"
+                type="button"
+                :title="getSortTitle('remarkName')"
+                @click="toggleSort('remarkName')"
+              >
+                <span>设备信息</span>
+                <span class="sort-caret" aria-hidden="true">
+                  <i class="up" :class="{ active: query.sortBy === 'remarkName' && query.sortOrder === 'asc' }"></i>
+                  <i class="down" :class="{ active: query.sortBy === 'remarkName' && query.sortOrder === 'desc' }"></i>
+                </span>
+              </button>
+            </th>
+            <th>设备初始名称</th><th>设备类型</th><th>蓝牙 MAC 地址</th>
             <th>所属用户</th><th>绑定状态</th><th>绑定时间</th><th>更新时间</th><th>操作</th>
           </tr></thead>
           <tbody>
-            <tr v-if="loading"><td colspan="10" class="empty-state">正在加载蓝牙设备…</td></tr>
-            <tr v-else-if="!pageData.list.length"><td colspan="10" class="empty-state">{{ listError || '暂无符合条件的蓝牙设备' }}</td></tr>
+            <tr v-if="loading"><td colspan="9" class="empty-state">正在加载蓝牙设备…</td></tr>
+            <tr v-else-if="!pageData.list.length"><td colspan="9" class="empty-state">{{ listError || '暂无符合条件的蓝牙设备' }}</td></tr>
             <template v-else>
               <tr v-for="item in pageData.list" :key="item.id">
-                <td>{{ item.remarkName || '--' }}</td>
+                <td>
+                  <div class="device-cell">
+                    <span class="device-thumb device-asset-thumb" aria-hidden="true">
+                      <AppIcon name="bluetooth" :size="20" />
+                    </span>
+                    <div><strong>{{ item.remarkName || '--' }}</strong><span>{{ item.deviceCode }}</span></div>
+                  </div>
+                </td>
                 <td>{{ item.deviceName || '--' }}</td>
                 <td><span class="tag" :class="item.deviceType === 'bluetooth' ? 'neutral' : 'info'">{{ formatDeviceType(item.deviceType) }}</span></td>
                 <td>
                   <span v-if="item.mac">{{ item.mac }}</span>
                   <span v-else class="missing-mac-label">未登记蓝牙地址</span>
                 </td>
-                <td>{{ item.deviceCode }}</td>
                 <td>{{ item.owner?.username || '--' }}</td>
                 <td><span class="tag" :class="item.status === 1 ? 'success' : 'neutral'">{{ item.status === 1 ? '已绑定' : '未绑定' }}</span></td>
                 <td>{{ formatTime(item.bindAt) }}</td>
@@ -133,8 +155,12 @@ const deviceTypeOptions = [
   { value: 'dtu', label: '4G 设备' },
   { value: 'bluetooth', label: '纯蓝牙设备' },
 ];
+const macStatusOptions = [
+  { value: 'registered', label: '已登记蓝牙地址' },
+  { value: 'missing', label: '未登记蓝牙地址' },
+];
 const formatDeviceType = (type) => (type === 'bluetooth' ? '纯蓝牙设备' : '4G 设备');
-const query = reactive({ keyword: '', userId: '', deviceType: '', status: '' });
+const query = reactive({ keyword: '', userId: '', deviceType: '', status: '', macStatus: '', sortBy: '', sortOrder: '' });
 const pageData = reactive({ page: 1, pageSize: 10, list: [], total: 0, totalPages: 0 });
 const ownerOptions = ref([]);
 const loading = ref(false);
@@ -173,7 +199,34 @@ const load = async (page, pageSize = pageData.pageSize) => {
 
 const search = () => {
   filters = { ...query };
+  if (!filters.sortBy) {
+    delete filters.sortBy;
+    delete filters.sortOrder;
+  }
   return load(1);
+};
+
+const toggleSort = (field) => {
+  if (query.sortBy !== field) {
+    query.sortBy = field;
+    query.sortOrder = 'asc';
+  } else if (query.sortOrder === 'asc') {
+    query.sortOrder = 'desc';
+  } else {
+    query.sortBy = '';
+    query.sortOrder = '';
+  }
+  search();
+};
+
+const getAriaSort = (field) => {
+  if (query.sortBy !== field) return 'none';
+  return query.sortOrder === 'desc' ? 'descending' : 'ascending';
+};
+
+const getSortTitle = (field) => {
+  if (query.sortBy !== field) return '点击按名称升序排列';
+  return query.sortOrder === 'asc' ? '当前升序，点击切换为降序' : '当前降序，点击恢复默认排序';
 };
 
 const actions = {

@@ -88,3 +88,44 @@ test('GET /api/admin/devices sorts across all pages by remarkName naturally', as
   const page3Body = await page3Res.json();
   assert.deepEqual(page3Body.data.list.map(item => item.remarkName), [null]);
 });
+
+test('GET /api/admin/bluetooth-devices sorts across all pages by remarkName naturally', async (t) => {
+  const dataset = [
+    { id: 201, remarkName: '23', deviceCode: 'BT-B5B29FA063F7', deviceType: 'bluetooth' },
+    { id: 202, remarkName: '5', deviceCode: 'BT-67E82C3159BA', deviceType: 'bluetooth' },
+    { id: 203, remarkName: '备用', deviceCode: 'BT-880653DF778D', deviceType: 'bluetooth' },
+    { id: 204, remarkName: '9', deviceCode: 'BT-D85DDBA47C61', deviceType: 'bluetooth' },
+    { id: 205, remarkName: null, deviceCode: 'BT-31236B79CB65', deviceType: 'bluetooth' },
+  ];
+
+  t.mock.method(User, 'findByPk', async (id) => (id === adminUser.id ? adminUser : null));
+  t.mock.method(Device, 'findAll', async (options) => {
+    if (options?.raw) {
+      return dataset.map(({ id, remarkName }) => ({ id, remarkName }));
+    }
+    const requestedIds = options?.where?.id?.[Op.in] || [];
+    return dataset.filter(item => requestedIds.includes(item.id)).reverse();
+  });
+
+  const page1Res = await fetch(`${baseUrl}/bluetooth-devices?page=1&pageSize=2&sortBy=remarkName&sortOrder=asc`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  const page1Body = await page1Res.json();
+  assert.equal(page1Res.status, 200, JSON.stringify(page1Body));
+  assert.equal(page1Body.data.total, 5);
+  assert.deepEqual(page1Body.data.list.map(item => item.remarkName), ['5', '9']);
+
+  const page2Res = await fetch(`${baseUrl}/bluetooth-devices?page=2&pageSize=2&sortBy=remarkName&sortOrder=desc`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(page2Res.status, 200);
+  const page2Body = await page2Res.json();
+  assert.deepEqual(page2Body.data.list.map(item => item.remarkName), ['9', '5']);
+
+  const page3Res = await fetch(`${baseUrl}/bluetooth-devices?page=3&pageSize=2&sortBy=remarkName&sortOrder=desc`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(page3Res.status, 200);
+  const page3Body = await page3Res.json();
+  assert.deepEqual(page3Body.data.list.map(item => item.remarkName), [null]);
+});
