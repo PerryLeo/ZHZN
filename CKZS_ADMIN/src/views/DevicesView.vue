@@ -11,7 +11,8 @@
         </span>
         <input v-model.trim="query.keyword" placeholder="搜索设备名称或编码" @keyup.enter="search">
       </div>
-      <AppSearchSelect v-model="query.userId" class="owner-filter" label="所属用户" empty-label="全部用户" search-placeholder="搜索用户账号" :options="ownerOptions" @change="changeOwner" />
+      <AppSearchSelect v-model="query.bindStatus" label="绑定状态" placeholder="绑定状态" empty-label="全部绑定状态" :options="bindingOptions" @change="changeBindStatus" />
+      <AppSearchSelect v-model="query.userId" class="owner-filter" label="所属用户" empty-label="全部用户" search-placeholder="搜索用户账号" :options="ownerOptions" :disabled="query.bindStatus === '0'" @change="changeOwner" />
       <AppSearchSelect v-model="selectedGroupId" label="设备分组" placeholder="设备分组" empty-label="全部设备分组" :options="groupOptions" :disabled="!query.userId || groupsLoading" @change="search" />
       <AppSearchSelect v-model="query.status" label="在线状态" placeholder="在线状态" empty-label="全部设备" :options="statusOptions" :disabled="!query.userId" @change="search" />
       <AppSearchSelect v-model="query.abnormalStatus" label="异常状态" placeholder="异常状态" empty-label="全部设备" :options="abnormalStatusOptions" :disabled="!query.userId" @change="search" />
@@ -137,6 +138,10 @@ import { getDeviceStatus } from '../utils/deviceStatus.js';
 import { getCsqSignalLevel, parseDeviceStatusReport } from '../utils/deviceProtocol.js';
 import { showToast } from '../utils/toast.js';
 
+const bindingOptions = [
+  { value: '1', label: '已绑定' },
+  { value: '0', label: '未绑定' },
+];
 const statusOptions = [
   { value: 'online', label: '在线' },
   { value: 'offline', label: '离线' },
@@ -169,7 +174,7 @@ const loadingText = computed(() => (
     ? statusCheckingText.value
     : '数据加载中...'
 ));
-const query = reactive({ page: 1, pageSize: 10, keyword: '', status: '', abnormalStatus: '', completionSort: '', userId: '', sortBy: '', sortOrder: '' });
+const query = reactive({ page: 1, pageSize: 10, keyword: '', bindStatus: '', status: '', abnormalStatus: '', completionSort: '', userId: '', sortBy: '', sortOrder: '' });
 const pageData = reactive({ list: [], total: 0, page: 1, pageSize: 10, totalPages: 0 });
 const deviceModal = reactive({ visible: false, editing: null });
 const bindModal = reactive({ visible: false, device: null });
@@ -343,6 +348,11 @@ const load = async () => {
   statusProbeProgress.total = 0;
   probedFilteredDevices.value = null;
   pageData.list.forEach(device => { device.onlineChecking = false; });
+  if (query.bindStatus === '0') {
+    query.userId = '';
+    selectedGroupId.value = '';
+    deviceGroups.value = [];
+  }
   if (!query.userId) {
     query.status = '';
     query.abnormalStatus = '';
@@ -351,6 +361,7 @@ const load = async () => {
   try {
     const baseParams = {
       keyword: query.keyword,
+      ...(query.bindStatus !== '' ? { status: query.bindStatus } : {}),
       ...(query.userId ? { userId: query.userId } : {}),
       ...(selectedGroupId.value ? { groupId: selectedGroupId.value } : {}),
     };
@@ -537,6 +548,20 @@ const loadDeviceGroups = async () => {
   } finally {
     if (requestId === groupRequestId) groupsLoading.value = false;
   }
+};
+const changeBindStatus = () => {
+  if (query.bindStatus === '0') {
+    groupRequestId += 1;
+    groupsLoading.value = false;
+    query.userId = '';
+    selectedGroupId.value = '';
+    query.status = '';
+    query.abnormalStatus = '';
+    query.completionSort = '';
+    probedFilteredDevices.value = null;
+    deviceGroups.value = [];
+  }
+  search();
 };
 const changeOwner = () => {
   selectedGroupId.value = '';

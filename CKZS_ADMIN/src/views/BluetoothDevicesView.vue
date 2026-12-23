@@ -13,7 +13,7 @@
         </div>
         <AppSearchSelect v-model="query.userId" class="owner-filter" label="所属用户" empty-label="全部用户" search-placeholder="搜索用户账号" :options="ownerOptions" @change="search" />
         <AppSearchSelect v-model="query.deviceType" label="设备类型" empty-label="全部类型" :options="deviceTypeOptions" @change="search" />
-        <AppSearchSelect v-model="query.status" label="绑定状态" empty-label="全部绑定状态" :options="bindingOptions" @change="search" />
+        <AppSearchSelect v-model="query.status" label="绑定状态" empty-label="绑定状态" :options="bindingOptions" @change="search" />
         <button class="secondary-btn" type="button" @click="search">查询</button>
         <button class="icon-btn" type="button" title="刷新当前页" aria-label="刷新当前页" :disabled="loading" @click="load(pageData.page)">
           <AppIcon name="refresh" :size="19" />
