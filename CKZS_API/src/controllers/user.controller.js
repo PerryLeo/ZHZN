@@ -77,6 +77,31 @@ export const UserController = {
     }
   },
 
+  // ==================== 修改本人登录用户名 ====================
+  async changeUsername(req, res) {
+    const { newUsername, password } = req.body || {};
+    const username = typeof newUsername === 'string' ? newUsername.trim() : '';
+    const length = Array.from(username).length;
+    if (length < 2 || length > 50) return fail(res, '用户名长度应为 2～50 个字符');
+    if (typeof password !== 'string' || !password) return fail(res, '请输入当前密码');
+    try {
+      const user = await User.findByPk(req.user.id);
+      if (!user || user.tokenVersion !== req.user.tokenVersion) return fail(res, '请重新登录', 401);
+      if (username === user.username) return fail(res, '新用户名与当前用户名相同');
+      if (!await bcrypt.compare(password, user.password)) return fail(res, '当前密码错误', 403);
+
+      // 验密期间账号可能已变更。原子更新登录名和会话版本，重名由数据库唯一索引兜底。
+      const [changed] = await User.update({ username, tokenVersion: user.tokenVersion + 1 }, {
+        where: { id: user.id, tokenVersion: user.tokenVersion, username: user.username },
+      });
+      if (!changed) return fail(res, '账号信息已变更，请重新登录', 401);
+      return success(res, { username }, '用户名已修改，请重新登录');
+    } catch (error) {
+      if (error.name === 'SequelizeUniqueConstraintError') return fail(res, '该用户名已被使用', 409);
+      return fail(res, '用户名修改失败，请稍后重试', 500);
+    }
+  },
+
   // ==================== 修改密码 ====================
   async changePassword(req, res) {
     try {

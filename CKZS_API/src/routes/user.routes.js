@@ -20,6 +20,7 @@ router.get('/devices', auth, UserController.myDevices);
 router.post('/updateDeviceRemark', auth, UserController.updateDeviceRemark);
 router.post('/unbindDevice', auth, UserController.unbindDevice);
 router.post('/resetPassword', auth, UserController.resetPassword);
+router.post('/changeUsername', auth, UserController.changeUsername);
 router.post('/changePassword', auth, UserController.changePassword);
 
 export default router;

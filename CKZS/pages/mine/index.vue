@@ -28,6 +28,10 @@
 
     <!-- 操作按钮 -->
     <view class="actions">
+      <view class="action-btn" @click="openRename">
+        <text class="action-text">修改用户名</text>
+        <text class="action-arrow iconfont icon-arrow-right"></text>
+      </view>
       <view class="action-btn" @click="goChangePwd">
         <text class="action-text">修改密码</text>
         <text class="action-arrow iconfont icon-arrow-right"></text>
@@ -51,6 +55,24 @@
       <view class="action-btn delete-entry" @click="openDeletion">
         <text class="action-text">{{ loadingDeletion ? '正在核对账号...' : '注销账号' }}</text>
         <text class="action-arrow iconfont icon-arrow-right"></text>
+      </view>
+    </view>
+
+    <view class="modal-mask" v-if="showRename" @click="closeRename">
+      <view class="modal rename-modal" @click.stop>
+        <text class="modal-title">修改用户名</text>
+        <text class="rename-note">当前账号：{{ username }}</text>
+        <text class="rename-note">修改后，所有已登录的客户端都需用新用户名和原密码重新登录。设备绑定和分组不变。</text>
+        <input class="modal-input" v-model="newUsername" :disabled="renaming" placeholder="新用户名（2～50 个字符）" />
+        <input class="modal-input" password v-model="renamePassword" :disabled="renaming"
+          placeholder="请输入当前密码" :cursor-spacing="110" @confirm="submitRename" />
+        <text v-if="renameError" class="modal-error">{{ renameError }}</text>
+        <view class="modal-btns">
+          <view class="modal-btn cancel" @click="closeRename"><text>取消</text></view>
+          <view class="modal-btn confirm" @click="submitRename">
+            <text>{{ renaming ? '提交中...' : '确认修改' }}</text>
+          </view>
+        </view>
       </view>
     </view>
 
@@ -163,6 +185,72 @@ const handleResetPwd = async () => {
   }
 };
 
+const showRename = ref(false);
+const newUsername = ref('');
+const renamePassword = ref('');
+const renameError = ref('');
+const renaming = ref(false);
+let renameSession = '';
+
+const openRename = () => {
+  if (loadingDeletion.value || showRename.value) return;
+  renameSession = uni.getStorageSync(TOKEN_KEY);
+  showRename.value = true;
+};
+
+const closeRename = () => {
+  if (renaming.value) return;
+  showRename.value = false;
+  renameSession = '';
+  newUsername.value = '';
+  renamePassword.value = '';
+  renameError.value = '';
+};
+
+const submitRename = async () => {
+  if (!showRename.value || renaming.value) return;
+  if (!renameSession || renameSession !== uni.getStorageSync(TOKEN_KEY)) return closeRename();
+  const name = newUsername.value.trim();
+  const length = Array.from(name).length;
+  if (length < 2 || length > 50) {
+    renameError.value = '用户名长度应为 2～50 个字符';
+    return;
+  }
+  if (name === username.value) {
+    renameError.value = '新用户名与当前用户名相同';
+    return;
+  }
+  if (!renamePassword.value) {
+    renameError.value = '请输入当前密码';
+    return;
+  }
+  renaming.value = true;
+  renameError.value = '';
+  let result;
+  try {
+    result = await http.post('/api/users/changeUsername', { newUsername: name, password: renamePassword.value });
+  } catch (error) {
+    renameError.value = typeof error === 'string' && /^HTTP /.test(error)
+      ? error.replace(/^HTTP \d+:\s*/, '')
+      : '未收到修改结果，请检查网络并重新登录确认。';
+    return;
+  } finally {
+    renamePassword.value = '';
+    renaming.value = false;
+  }
+  if (renameSession !== uni.getStorageSync(TOKEN_KEY)) return;
+  closeRename();
+  if (uni.getStorageSync(SAVED_USERNAME) !== username.value) uni.removeStorageSync(SAVED_PASSWORD);
+  uni.setStorageSync(SAVED_USERNAME, result.username);
+  uni.removeStorageSync(TOKEN_KEY);
+  uni.removeStorageSync(USER_KEY);
+  uni.removeStorageSync('USER_KEY');
+  uni.reLaunch({
+    url: '/pages/login/login',
+    success: () => uni.showToast({ title: '用户名已修改，请重新登录', icon: 'none' }),
+  });
+};
+
 const goChangePwd = () => {
   uni.navigateTo({ url: '/pages/mine/changePassword' });
 };
@@ -214,12 +302,18 @@ const closeDeletion = () => {
 };
 
 onBackPress(() => {
+  if (showRename.value) {
+    closeRename();
+    return true;
+  }
   if (!deletion.value) return false;
   closeDeletion();
   return true;
 });
 
 onUnload(() => {
+  renameSession = '';
+  renamePassword.value = '';
   deletionSession = '';
   deletionPassword.value = '';
 });
@@ -335,6 +429,9 @@ const handleLogout = () => {
 }
 
 .username {
+  max-width: 100%;
+  word-break: break-all;
+  text-align: center;
   font-size: 36rpx;
   font-weight: 700;
   color: #FFFFFF;
@@ -380,6 +477,10 @@ const handleLogout = () => {
 }
 
 .row-value {
+  max-width: 75%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 30rpx;
   color: #999;
 }
@@ -518,6 +619,20 @@ const handleLogout = () => {
     opacity: 0.85;
   }
 }
+.rename-modal {
+  .rename-note, .modal-error {
+    display: block;
+    margin-top: 14rpx;
+    font-size: 27rpx;
+    line-height: 1.5;
+    word-break: break-all;
+  }
+
+  .rename-note { color: #606672; }
+  .modal-error { color: #C43336; }
+  .modal-input { margin-top: 24rpx; }
+}
+
 .delete-entry .action-text,
 .delete-warning {
   color: #C43336;

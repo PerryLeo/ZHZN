@@ -132,3 +132,46 @@ test('username change immediately invalidates tokens issued for the old username
   });
   assert.equal(res.status, 401);
 });
+
+test('修改本人用户名：校验密码、重名和长度，保留 ID 与角色并使旧登录失效', async t => {
+  const password = 'original-password';
+  const account = { id: 12, username: 'before', role: 'admin', tokenVersion: 4, password: await bcrypt.hash(password, 4) };
+  const original = { ...account };
+  t.mock.method(User, 'findByPk', async id => id === account.id ? { ...account } : null);
+  t.mock.method(User, 'findOne', async ({ where }) => where.username === account.username ? { ...account } : null);
+  t.mock.method(User, 'update', async (fields, { where }) => {
+    assert.deepEqual(where, { id: original.id, username: original.username, tokenVersion: original.tokenVersion });
+    if (fields.username === 'taken') throw Object.assign(new Error(), { name: 'SequelizeUniqueConstraintError' });
+    if (fields.username === 'stale') return [0];
+    Object.assign(account, fields);
+    return [1];
+  });
+  const token = signToken(account);
+  const post = (route, body) => fetch(baseUrl + '/' + route, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(body),
+  });
+  const rename = (newUsername, current = password) => post('changeUsername', {
+    newUsername, password: current, userId: 99, role: 'user',
+  });
+  for (const invalid of [' ', 'a', 'x'.repeat(51), ' before ', ['name']]) {
+    assert.equal((await rename(invalid)).status, 400);
+  }
+  assert.equal((await rename('after', 'wrong')).status, 403);
+  assert.equal((await rename('taken')).status, 409);
+  assert.equal((await rename('stale')).status, 401);
+  assert.deepEqual(account, original);
+  const result = await rename('  新用户名  ');
+  assert.equal(result.status, 200);
+  assert.deepEqual((await result.json()).data, { username: '新用户名' });
+  assert.deepEqual(account, { ...original, username: '新用户名', tokenVersion: 5 });
+  assert.equal((await rename('again')).status, 401);
+  const login = await post('login', { username: '新用户名', password });
+  assert.equal(login.status, 200);
+  const { data } = await login.json();
+  assert.equal(data.user.id, original.id);
+  assert.equal(data.user.role, original.role);
+  const profile = await fetch(baseUrl + '/profile', { headers: { Authorization: 'Bearer ' + data.token } });
+  assert.equal(profile.status, 200);
+});
