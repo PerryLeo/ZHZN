@@ -68,6 +68,10 @@ const request = (method, url, data, options = {}) => {
         // HTTP 状态码异常
         if (statusCode < 200 || statusCode >= 300) {
           const msg = `HTTP ${statusCode}: ${body?.message || '服务器异常'}`;
+          if (options.bindingConflict && statusCode === 409 && body?.data?.ticket) {
+            reject({ message: body.message, ticket: body.data.ticket, reason: body.data.reason });
+            return;
+          }
           reject(msg);
           return;
         }

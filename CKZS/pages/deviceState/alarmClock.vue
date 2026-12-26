@@ -88,6 +88,7 @@
 </template>
 
 <script setup>
+import { verifyBluetoothBinding } from '@/common/accountBluetooth.js';
 import { ref, onMounted, onUnmounted } from 'vue';
 import { onLoad } from '@dcloudio/uni-app';
 import myDatetime from '@/components/w-datetime/w-datetime.vue';
@@ -172,7 +173,11 @@ const startListening = () => {
     }
 };
 
+let binding = null;
 onLoad((options) => {
+    if (options.account === '1') binding = {
+        deviceCode: decodeURIComponent(options.deviceCode || ''), mac: decodeURIComponent(options.mac || ''),
+    };
     loadStorageDefault();
     if (options.data) {
         try {
@@ -213,6 +218,7 @@ onUnmounted(() => {
 const goBack = () => uni.navigateBack();
 
 const refreshData = async () => {
+    if (binding && !await verifyBluetoothBinding(binding.deviceCode, binding.mac)) return;
     const app = getApp();
     const socket = app.globalData?.sppSocket;
 
@@ -312,7 +318,8 @@ const loadDefault = () => {
     });
 };
 
-const syncTime = () => {
+const syncTime = async () => {
+    if (binding && !await verifyBluetoothBinding(binding.deviceCode, binding.mac)) return;
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, '0');
     const mm = String(now.getMinutes()).padStart(2, '0');

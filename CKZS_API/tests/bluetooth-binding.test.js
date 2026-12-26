@@ -46,7 +46,12 @@ test('蓝牙账号绑定、旧设备补录、备注与归属校验', async t => 
   assert.equal((await call('bindDevice', fill)).status, 200);
   assert.equal(dtu.mac, 'AA:BB:CC:DD:EE:02');
   assert.equal((await call('bindDevice', { ...fill, deviceCode: '987' })).status, 403);
-  assert.equal((await call('bindDevice', { ...legacy, deviceCode: '0000' })).status, 400);
+  const emptyImei = await call('bindDevice', { ...legacy, deviceCode: '' });
+  assert.equal(emptyImei.status, 400);
+  assert.equal(emptyImei.message, '未获取到有效 IMEI，无法绑定设备');
+  const zeroImei = await call('bindDevice', { ...legacy, deviceCode: '0000' });
+  assert.equal(zeroImei.status, 400);
+  assert.equal(zeroImei.message, '未获取到有效 IMEI，无法绑定设备');
   const upgrade = { deviceName: 'JDY-2', deviceCode: '987654321', mac: bt.mac, upgradeFrom: first.deviceCode };
   const originalBindAt = first.bindAt;
   assert.equal((await call('bindDevice', upgrade, 2)).status, 409);
@@ -109,6 +114,7 @@ test('4G 首次蓝牙绑定、重复提交、解绑重绑与冲突可区分且�
   const diffMac = await call('bindDevice', { ...payload, mac: 'AA:BB:CC:DD:EE:FF' }, 1);
   assert.equal(diffMac.status, 409);
   assert.equal(diffMac.data?.reason, 'DEVICE_MAC_MISMATCH');
+  assert.equal(diffMac.message, '该设备已登记其他蓝牙地址，请核实后处理');
   assert.equal(firstBind.data.mac, '11:22:33:44:55:66');
 
   // 4. 其他账号绑定冲突不覆盖原归属

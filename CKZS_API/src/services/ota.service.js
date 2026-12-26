@@ -826,7 +826,7 @@ const otaService = {
     const batch = await OtaBatch.findByPk(batchId);
     if (!batch) throw new Error('OTA批次不存在');
     if (!mqttService.isConnected()) throw new Error('MQTT 未连接');
-    const failedTasks = await OtaTask.findAll({ where: { batchId, status: 'failed' }, order: [['createdAt', 'ASC']] });
+    const failedTasks = await OtaTask.findAll({ where: { batchId, status: 'failed', rebindInvalidated: false }, order: [['createdAt', 'ASC']] });
     if (!failedTasks.length) throw new Error('当前批次没有失败任务');
     const firmware = await resolveFirmware(batch.firmwareFile);
     await batch.update({ isPaused: false });

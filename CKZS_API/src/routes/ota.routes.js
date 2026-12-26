@@ -1,3 +1,4 @@
+import { trackActivity } from '../services/deviceActivity.js';
 import { Router } from 'express';
 import express from 'express';
 import { auth } from '../middleware/auth.js';
@@ -15,13 +16,13 @@ router.get('/firmwares', requireAdmin, OtaController.firmwares);
 router.post('/firmwares', requireAdmin, express.raw({ type: 'application/octet-stream', limit: '10mb' }), OtaController.uploadFirmware);
 router.delete('/firmwares/:firmwareFile', requireAdmin, OtaController.deleteFirmware);
 router.post('/preview', requireAdmin, OtaController.preview);
-router.post('/batches', requireAdmin, OtaController.createBatch);
+router.post('/batches', requireAdmin, trackActivity(OtaController.createBatch, true));
 router.get('/batches', requireAdmin, OtaController.batches);
 router.get('/batches/:batchId', requireAdmin, OtaController.batch);
 router.post('/batches/:batchId/pause', requireAdmin, OtaController.pauseBatch);
-router.post('/batches/:batchId/resume', requireAdmin, OtaController.resumeBatch);
-router.post('/batches/:batchId/retry-failed', requireAdmin, OtaController.retryFailed);
-router.post('/start', OtaController.start);
+router.post('/batches/:batchId/resume', requireAdmin, trackActivity(OtaController.resumeBatch, true));
+router.post('/batches/:batchId/retry-failed', requireAdmin, trackActivity(OtaController.retryFailed, true));
+router.post('/start', trackActivity(OtaController.start));
 router.get('/tasks/:taskId', OtaController.task);
 
 export default router;

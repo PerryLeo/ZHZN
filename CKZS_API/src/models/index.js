@@ -7,6 +7,16 @@ import { initOtaModels, OtaBatch, OtaTask } from './ota.model.js';
 import { initAppReleaseModel, AppRelease } from './appRelease.model.js';
 
 // 初始化所有模型
+export const RebindLog = sequelize.define('RebindLog', {
+  id: { type: DataTypes.UUID, primaryKey: true },
+  userId: { type: DataTypes.INTEGER, allowNull: false },
+  action: { type: DataTypes.STRING(32), allowNull: false },
+  previousBindings: { type: DataTypes.JSON, allowNull: false },
+  deviceId: { type: DataTypes.INTEGER, allowNull: false },
+  deviceCode: { type: DataTypes.STRING(100), allowNull: false },
+  mac: { type: DataTypes.STRING(17), allowNull: false },
+}, { tableName: 'device_rebind_logs', updatedAt: false, indexes: [{ fields: ['deviceId'] }] });
+
 initUserModel(sequelize);
 initDeviceModel(sequelize);
 const { DeviceGroup, DeviceGroupMember } = initDeviceGroupModels(sequelize);
@@ -44,6 +54,12 @@ export const syncDB = async () => {
   // force: true 会删表重建 — 生产环境务必设为 false
   await sequelize.sync({ force: false, alter: false });
   const queryInterface = sequelize.getQueryInterface();
+  const otaColumns = await queryInterface.describeTable('ota_tasks');
+  if (!otaColumns.rebindInvalidated) {
+    await queryInterface.addColumn('ota_tasks', 'rebindInvalidated', {
+      type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false,
+    });
+  }
   const userColumns = await queryInterface.describeTable('users');
   if (!userColumns.tokenVersion) {
     await queryInterface.addColumn('users', 'tokenVersion', {

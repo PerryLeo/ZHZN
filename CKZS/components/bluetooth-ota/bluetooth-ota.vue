@@ -62,7 +62,7 @@ import http from '@/common/request.js';
 import { getBluetoothOtaSocket, downloadBluetoothFirmware, readVerifiedFirmware, createBluetoothOtaTransport, removeFirmwareFile } from '@/common/bluetoothOta.js';
 import { transferBluetoothFirmware } from '@/common/otaProtocol.js';
 
-const props = defineProps({ deviceName: { type: String, default: '当前设备' }, currentVersion: { type: String, default: '' } });
+const props = defineProps({ verifyAccess: Function, deviceName: { type: String, default: '当前设备' }, currentVersion: { type: String, default: '' } });
 const emit = defineEmits(['busy-change', 'completed']);
 const visible = ref(false);
 const busy = ref(false);
@@ -167,6 +167,8 @@ const startUpgrade = async () => {
         checkActive();
         // 下载结束后再启动独占读流，所有升级帧通过现有 SPP Socket 发送。
         if (getBluetoothOtaSocket() !== socket) throw new Error('蓝牙连接已变化，请重新开始升级');
+        if (props.verifyAccess && !await props.verifyAccess()) throw new Error('请重新确认设备绑定');
+        checkActive();
         current.transport = createBluetoothOtaTransport(socket);
         await transferBluetoothFirmware({ firmware, currentVersion: props.currentVersion, transport: current.transport, checkActive, onProgress: state => {
             stage.value = state.stage;

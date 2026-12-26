@@ -161,7 +161,7 @@
             </scroll-view>
         </view>
 
-        <BluetoothOta ref="otaPanel" :device-name="remarkName || initialName" :current-version="version" @busy-change="handleOtaBusyChange" @completed="handleOtaCompleted" />
+        <BluetoothOta :verify-access="verifyAccess" ref="otaPanel" :device-name="remarkName || initialName" :current-version="version" @busy-change="handleOtaBusyChange" @completed="handleOtaCompleted" />
 
         <view class="custom-modal-mask" v-if="responseModalVisible" @click="responseModalVisible = false">
             <view class="custom-modal response-modal" @click.stop>
@@ -203,6 +203,7 @@
 </template>
 
 <script setup>
+import { verifyBluetoothBinding } from '@/common/accountBluetooth.js';
 import { getGuestDevices, saveGuestDevices } from '@/common/bluetoothStorage.js';
 import { ref, onMounted, onUnmounted } from 'vue';
 import { onLoad, onHide, onShow, onBackPress } from '@dcloudio/uni-app';
@@ -430,9 +431,9 @@ const handleDefogTimeChange = (event) => {
     saveDefogTime(value);
 };
 
-const saveDefogTime = (value) => {
+const saveDefogTime = async (value) => {
     if (otaBusy.value) return;
-    if (setDeviceData(`$j=${value}\n`)) defogTime.value = value;
+    if (await setDeviceData(`$j=${value}\n`)) defogTime.value = value;
 };
 
 const handleSoftLimitBlur = () => {
@@ -481,7 +482,10 @@ const copyResponse = () => {
     });
 };
 
-const setDeviceData = (cmd) => {
+const verifyAccess = () => !account.value || verifyBluetoothBinding(deviceCode.value, deviceMac.value);
+
+const setDeviceData = async (cmd) => {
+    if (account.value && (!await verifyAccess() || !pageVisible)) return false;
     if (!cmd) return false;
     if (otaBusy.value) return false;
     try {

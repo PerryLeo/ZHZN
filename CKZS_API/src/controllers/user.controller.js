@@ -1,3 +1,5 @@
+import { previewDeletion, deleteAccount } from '../services/accountDeletion.service.js';
+import { previewRebind, confirmRebind } from '../services/rebind.service.js';
 import { buildBluetoothDeviceCode, networkDevices, normalizeMac } from '../utils/bluetooth.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -96,6 +98,52 @@ export const UserController = {
     }
   },
 
+  async deletionPreview(req, res) {
+    try {
+      return success(res, await previewDeletion(req.user));
+    } catch {
+      return fail(res, '无法获取注销信息，请稍后重试', 500);
+    }
+  },
+
+  async deleteAccount(req, res) {
+    try {
+      await deleteAccount(req.user, req.body);
+      return success(res, null, '账号已注销');
+    } catch (error) {
+      if ([400, 403, 409].includes(error.statusCode)) return fail(res, error.message, error.statusCode);
+      console.error('[deleteAccount]', error.name, error.original?.code);
+      return fail(res, '注销未完成，请稍后重试', 500);
+    }
+  },
+
+  async rebindDevice(req, res) {
+    try {
+      const device = await confirmRebind(req.body, req.user.id);
+      return success(res, device, '换绑成功');
+    } catch (error) {
+      if (error.statusCode === 409) return fail(res, error.message, 409);
+      console.error('[rebindDevice]', error.name, error.original?.code);
+      return fail(res, '换绑未完成，请刷新后重试', 409);
+    }
+  },
+
+  async checkBinding(req, res) {
+    try {
+      const mac = normalizeMac(req.body.mac);
+      const deviceCode = String(req.body.deviceCode || '').trim();
+      if (!mac || !deviceCode) return fail(res, '设备身份信息不完整');
+      const device = await Device.findOne({
+        where: { deviceCode, mac, userId: req.user.id, status: 1 },
+        attributes: ['id'],
+      });
+      if (!device) return fail(res, '绑定已变更，请返回设备列表重新连接', 403);
+      return success(res, { id: device.id });
+    } catch {
+      return fail(res, '校验绑定失败，请重试', 500);
+    }
+  },
+
   // ==================== 绑定设备 ====================
   async bindDevice(req, res) {
     let transaction = null;
@@ -114,10 +162,19 @@ export const UserController = {
       if (remarkName.length > 100) return fail(res, '备注名称不能超过 100 个字符');
       // initialName 兼容旧版 App。
       const deviceName = String(req.body.deviceName || req.body.initialName || '').trim();
-      if (!deviceCode) return fail(res, '缺少必填参数: deviceCode');
       if (!bluetooth && (!/^\d+$/.test(deviceCode) || /^0+$/.test(deviceCode))) return fail(res, '未获取到有效 IMEI，无法绑定设备');
       if (!deviceName) return fail(res, '缺少必填参数: deviceName');
       if (deviceCode.length > 100 || deviceName.length > 100) return fail(res, '设备编码和名称长度不能超过 100 个字符');
+
+      // 从已绑定 4G 列表进入时，只允许预览硬件变化，不自动创建记录。
+      if (req.body.boundSource) {
+        const source = await Device.findOne({ where: {
+          deviceCode: String(req.body.boundSource), mac, userId: req.user.id, status: 1, deviceType: 'dtu',
+        } });
+        if (!source || !mac || backfill || upgradeFrom) return fail(res, '原设备绑定已变更，请刷新列表', 409);
+        const ticket = await previewRebind(req.body, req.user.id);
+        return fail(res, '蓝牙读取的设备身份与原记录不一致', 409, -1, { ticket });
+      }
 
       const rejectConflict = async (reason, message, extra = {}) => {
         console.warn('[bindDevice conflict]', JSON.stringify({
@@ -131,7 +188,11 @@ export const UserController = {
           ...extra,
         }));
         await transaction.rollback();
-        return fail(res, message, 409, -1, { reason });
+        const data = { reason };
+        if (req.body.allowRebindPrompt === true && reason !== 'UPGRADE_SOURCE_CHANGED' && mac) {
+          data.ticket = await previewRebind(req.body, req.user.id);
+        }
+        return fail(res, message, 409, -1, data);
       };
 
       transaction = await sequelize.transaction();
@@ -179,9 +240,7 @@ export const UserController = {
         if (device?.mac && device.mac !== mac) {
           return rejectConflict(
             'DEVICE_MAC_MISMATCH',
-            device.deviceType === 'bluetooth'
-              ? '该蓝牙设备已登记其他蓝牙地址，请核实后处理'
-              : '该 4G 设备已登记其他蓝牙地址，请核实后处理',
+            '该设备已登记其他蓝牙地址，请核实后处理',
             {
               existingDeviceId: device.id,
               existingMac: device.mac,
@@ -322,6 +381,7 @@ export const UserController = {
 
   // ==================== 修改已绑定设备备注名称 ====================
   async updateDeviceRemark(req, res) {
+    let transaction;
     try {
       const { deviceCode, remarkName } = req.body;
       const name = String(remarkName || '').trim();
@@ -329,16 +389,22 @@ export const UserController = {
       if (!deviceCode) return fail(res, '缺少必填参数: deviceCode');
       if (name.length > 100) return fail(res, '备注名称不能超过 100 个字符');
 
+      transaction = await sequelize.transaction();
       const device = await Device.findOne({
         where: { deviceCode, userId: req.user.id, status: 1 },
+        transaction, lock: transaction.LOCK.UPDATE,
       });
-      if (!device) return fail(res, '设备不存在或不属于当前用户', 404);
+      if (!device) {
+        await transaction.rollback();
+        return fail(res, '设备不存在或不属于当前用户', 404);
+      }
 
       device.remarkName = name || device.deviceName;
-      await device.save();
-
+      await device.save({ transaction });
+      await transaction.commit();
       return success(res, device, '设备备注名称修改成功');
     } catch (err) {
+      if (transaction && !transaction.finished) await transaction.rollback();
       return fail(res, err.message || '设备备注名称修改失败');
     }
   },

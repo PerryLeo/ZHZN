@@ -43,6 +43,7 @@ export const initOtaModels = (sequelize) => {
     progress: { type: DataTypes.FLOAT, allowNull: false, defaultValue: 0 },
     offset: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     message: { type: DataTypes.STRING(500), allowNull: false, defaultValue: '等待升级' },
+    rebindInvalidated: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     retryCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     startedAt: { type: DataTypes.DATE, allowNull: true },
     finishedAt: { type: DataTypes.DATE, allowNull: true },

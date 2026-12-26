@@ -1,3 +1,4 @@
+import { trackActivity } from '../services/deviceActivity.js';
 import { Router } from 'express';
 import { auth } from '../middleware/auth.js';
 import { requireAdmin } from '../middleware/admin.js';
@@ -12,7 +13,7 @@ router.get('/releases/:id/download', controller.download);
 router.use(auth, requireAdmin);
 router.get('/releases', controller.list);
 router.post('/releases/:id/download-link', controller.createDownloadLink);
-router.post('/releases', controller.upload);
+router.post('/releases', trackActivity(controller.upload));
 router.put('/releases/:id', controller.edit);
 router.post('/releases/:id/publish', controller.publish);
 router.post('/releases/:id/withdraw', controller.withdraw);

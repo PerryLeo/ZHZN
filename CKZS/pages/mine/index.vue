@@ -48,6 +48,32 @@
         <text class="action-text">退出登录</text>
         <text class="action-arrow iconfont icon-arrow-right"></text>
       </view>
+      <view class="action-btn delete-entry" @click="openDeletion">
+        <text class="action-text">{{ loadingDeletion ? '正在核对账号...' : '注销账号' }}</text>
+        <text class="action-arrow iconfont icon-arrow-right"></text>
+      </view>
+    </view>
+
+    <view class="modal-mask" v-if="deletion" @click="closeDeletion">
+      <view class="modal delete-modal" @click.stop>
+        <scroll-view scroll-y class="delete-content">
+          <text class="modal-title">永久注销账号</text>
+          <text class="delete-account">{{ deletion.username }}</text>
+          <text class="delete-warning">注销后无法恢复。只想切换账号，请选择「退出登录」。</text>
+          <text class="delete-line">账号将被永久删除，所有登录都会失效。重新注册也无法找回原数据。</text>
+          <text class="delete-line">名下全部 {{ deletion.deviceCount }} 台设备将解绑，云端设备记录、备注、{{ deletion.groupCount }} 个分组和个人升级记录将删除。</text>
+          <text class="delete-line">你将失去这些设备的远程控制权，其他人可以重新绑定。注销不会停止设备运行，也不会清除设备上的定时和参数。</text>
+          <input class="modal-input" password v-model="deletionPassword" :disabled="deleting"
+            placeholder="请输入当前账号密码" :cursor-spacing="110" />
+          <text v-if="deletionError" class="delete-warning">{{ deletionError }}</text>
+        </scroll-view>
+        <view class="modal-btns">
+          <view class="modal-btn cancel" @click="closeDeletion"><text>取消</text></view>
+          <view class="modal-btn confirm delete-confirm" :class="{ disabled: deleting || !deletionPassword }" @click="confirmDeletion">
+            <text>{{ deleting ? '注销中...' : '确认注销' }}</text>
+          </view>
+        </view>
+      </view>
     </view>
 
     <!-- 重置密码弹窗 -->
@@ -72,8 +98,9 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue';
+import { onBackPress, onUnload } from '@dcloudio/uni-app';
 import http from '@/common/request.js';
-import { TOKEN_KEY, USER_KEY } from '@/common/config.js';
+import { TOKEN_KEY, USER_KEY, SAVED_USERNAME, SAVED_PASSWORD } from '@/common/config.js';
 import AppUpdateBadge from '@/components/app-update-badge/app-update-badge.vue';
 import { checkAndOpenAppUpdate, getInstalledApp } from '@/common/appUpdate.js';
 
@@ -112,7 +139,9 @@ onMounted(() => {
 
 const fetchProfile = async () => {
   try {
+    const session = uni.getStorageSync(TOKEN_KEY);
     const user = await http.get('/api/users/profile');
+    if (!session || session !== uni.getStorageSync(TOKEN_KEY)) return;
     username.value = user.username || '';
     isAdmin.value = user.role === 'admin';
     uni.setStorageSync(USER_KEY, JSON.stringify(user));
@@ -153,6 +182,83 @@ const handleCheckUpdate = async () => {
   } finally {
     checkingUpdate.value = false;
   }
+};
+
+const deletion = ref(null);
+const loadingDeletion = ref(false);
+const deleting = ref(false);
+const deletionPassword = ref('');
+const deletionError = ref('');
+let deletionSession = '';
+
+const openDeletion = async () => {
+  if (loadingDeletion.value || deletion.value) return;
+  loadingDeletion.value = true;
+  deletionSession = uni.getStorageSync(TOKEN_KEY);
+  try {
+    const preview = await http.post('/api/users/deleteAccount/preview', {});
+    if (deletionSession && deletionSession === uni.getStorageSync(TOKEN_KEY)) deletion.value = preview;
+  } catch {
+    uni.showToast({ title: '无法获取注销信息，请稍后重试', icon: 'none' });
+  } finally {
+    loadingDeletion.value = false;
+  }
+};
+
+const closeDeletion = () => {
+  if (deleting.value) return;
+  deletion.value = null;
+  deletionSession = '';
+  deletionPassword.value = '';
+  deletionError.value = '';
+};
+
+onBackPress(() => {
+  if (!deletion.value) return false;
+  closeDeletion();
+  return true;
+});
+
+onUnload(() => {
+  deletionSession = '';
+  deletionPassword.value = '';
+});
+
+const confirmDeletion = async () => {
+  if (!deletion.value || deleting.value || !deletionPassword.value) return;
+  if (!deletionSession || deletionSession !== uni.getStorageSync(TOKEN_KEY)) return closeDeletion();
+  if (getApp().globalData?.bluetoothOtaBusy) {
+    deletionError.value = '蓝牙升级尚未完成，请稍后再注销';
+    return;
+  }
+  deleting.value = true;
+  deletionError.value = '';
+  const { expires, signature } = deletion.value;
+  try {
+    await http.post('/api/users/deleteAccount', {
+      confirmed: true, expires, signature, password: deletionPassword.value,
+    }, { timeout: 30000 });
+  } catch (error) {
+    deletionError.value = typeof error === 'string' && /^HTTP /.test(error)
+      ? error.replace(/^HTTP \d+:\s*/, '')
+      : '未收到注销结果，请检查网络后重新登录确认。';
+    return;
+  } finally {
+    deletionPassword.value = '';
+    deleting.value = false;
+  }
+  if (deletionSession !== uni.getStorageSync(TOKEN_KEY)) return;
+  closeDeletion();
+  for (const key of [TOKEN_KEY, USER_KEY, 'USER_KEY', SAVED_USERNAME, SAVED_PASSWORD]) {
+    uni.removeStorageSync(key);
+  }
+  const app = getApp();
+  try { app.globalData?.sppSocket?.close(); } catch { }
+  if (app.globalData) app.globalData.sppSocket = null;
+  uni.reLaunch({
+    url: '/pages/login/login',
+    success: () => uni.showToast({ title: '账号已注销', icon: 'success' }),
+  });
 };
 
 const goBack = () => uni.navigateBack();
@@ -411,5 +517,52 @@ const handleLogout = () => {
   &:active {
     opacity: 0.85;
   }
+}
+.delete-entry .action-text,
+.delete-warning {
+  color: #C43336;
+}
+
+.delete-modal {
+  box-sizing: border-box;
+  width: 660rpx;
+  padding: 40rpx 36rpx 32rpx;
+
+  .modal-title {
+    margin-bottom: 10rpx;
+  }
+
+  .modal-input {
+    margin-top: 28rpx;
+  }
+
+  .delete-confirm {
+    background: #C43336;
+    &.disabled { opacity: 0.5; }
+  }
+}
+
+.delete-content {
+  max-height: 65vh;
+}
+
+.delete-account,
+.delete-line,
+.delete-warning {
+  display: block;
+  font-size: 27rpx;
+  line-height: 1.55;
+  margin-top: 18rpx;
+  word-break: break-all;
+}
+
+.delete-account {
+  text-align: center;
+  color: #666;
+  margin-top: 0;
+}
+
+.delete-line {
+  color: #454B54;
 }
 </style>
